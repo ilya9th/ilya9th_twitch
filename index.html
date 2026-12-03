@@ -26,13 +26,11 @@
   resize();
 
   const viewers = new Map();
-  let particles = [];
-  let currentScene = 'free';
-  let busJumpOffset = 0, busJumpVel = 0, bannerTimeout = null;
+  let particles = [], bullets = [], currentScene = 'free';
+  let busJumpOffset = 0, busJumpVel = 0, bannerTimeout = null, topChatter = '';
 
   function showBanner(text, sec = 5) {
-    bannerEl.innerText = text;
-    bannerEl.style.display = 'block';
+    bannerEl.innerText = text; bannerEl.style.display = 'block';
     clearTimeout(bannerTimeout);
     bannerTimeout = setTimeout(() => { bannerEl.style.display = 'none'; }, sec * 1000);
   }
@@ -43,31 +41,39 @@
     return `hsl(${Math.abs(h % 360)}, 85%, 65%)`;
   }
 
-  function addParticles(px, py, icon, count = 5) {
+  function addParticles(px, py, icon, count = 5, boostY = 0) {
     for (let i = 0; i < count; i++) {
-      particles.push({ x: px, y: py, vx: (Math.random() - 0.5) * 5, vy: -Math.random() * 4 - 2, icon: icon, life: 50 });
+      particles.push({ x: px, y: py, vx: (Math.random() - 0.5) * 6, vy: -Math.random() * 5 - 3 - boostY, icon: icon, life: 65 });
     }
   }
 
+  function updateTopChatter() {
+    let maxMsgs = 0, leader = '';
+    viewers.forEach((m) => { if (m.msgCount > maxMsgs) { maxMsgs = m.msgCount; leader = m.u; } });
+    if (maxMsgs >= 3) topChatter = leader;
+  }
+
   function getSceneSlot(index) {
-    const baseX = 240, baseY = canvas.height - 20;
-    if (currentScene === 'cinema') return { x: 90 + (index % 5) * 65, y: baseY - 22 - Math.floor(index / 5) * 55 };
-    if (currentScene === 'trench') return { x: 80 + (index % 6) * 55, y: baseY - 10 - Math.floor(index / 6) * 25 };
+    const rightMargin = canvas.width - 440, baseY = canvas.height - 20;
+    if (currentScene === 'cinema') return { x: rightMargin + 60 + (index % 5) * 68, y: baseY - 22 - Math.floor(index / 5) * 58 };
+    if (currentScene === 'trench') return { x: rightMargin + 55 + (index % 6) * 56, y: baseY - 12 - Math.floor(index / 6) * 24 };
     if (currentScene === 'campfire') {
       const side = index % 2 === 0 ? -1 : 1, tier = Math.floor(index / 2);
-      return { x: baseX + side * (75 + tier * 50), y: baseY - (tier % 2) * 20 };
+      return { x: (canvas.width - 230) + side * (75 + tier * 52), y: baseY - 16 - (tier % 2) * 18 };
     }
-    if (currentScene === 'tavern') return { x: 75 + (index % 7) * 55, y: baseY - 25 - Math.floor(index / 7) * 50 };
-    if (currentScene === 'bus') return { x: 95 + (index % 6) * 58, y: baseY - 35 };
+    if (currentScene === 'tavern') return { x: rightMargin + 45 + (index % 7) * 54, y: baseY - 28 };
+    if (currentScene === 'bus') return { x: rightMargin + 68 + (index % 6) * 58, y: baseY - 46 };
     return null;
   }
   class Stickman {
-    constructor(u, c) {
-      this.u = u; this.c = c || getUniqueColor(u);
+    constructor(u, c, role) {
+      this.u = u; this.c = c || getUniqueColor(u); this.rl = role || '';
       this.x = Math.random() * (canvas.width - 200) + 100; this.y = canvas.height - 15;
       this.vx = 0; this.vy = 0; this.tx = this.x; this.ty = this.y;
       this.la = Date.now(); this.sl = false; this.sc = Math.random() < 0.5 ? 50 : canvas.width - 50;
       this.ms = ''; this.mt = 0; this.wc = 0; this.at = 0; this.ca = '';
+      this.hat = ''; this.weapon = ''; this.isDonator = false; this.msgCount = 0;
+      this.petX = this.x - 25;
     }
     wake() {
       this.la = Date.now();
@@ -92,45 +98,125 @@
         this.y += this.vy;
         if (this.y < canvas.height - 15) this.vy += 0.6; else { this.y = canvas.height - 15; this.vy = 0; }
       }
-      if (this.at > 0) { this.at--; if (this.at === 0) this.ca = ''; }
+      if (this.at > 0) {
+        this.at--;
+        if (this.ca === 'fire' && this.at % 6 === 0) bullets.push({ x: this.x - 16, y: this.y - 16, vx: -18 });
+        if (this.at === 0) this.ca = '';
+      }
+      const targetPetX = this.x + (this.vx >= 0 ? -24 : 24);
+      this.petX += (targetPetX - this.petX) * 0.08;
     }
     draw() {
+      if (topChatter === this.u && currentScene === 'free' && !this.sl) this.drawPet();
       ctx.save();
       let dy = this.y + (currentScene === 'bus' ? busJumpOffset : 0) + (currentScene === 'trench' && this.ca === 'duck' ? 16 : 0);
       ctx.translate(this.x, dy);
       if (this.ca === 'fear') ctx.translate((Math.random() - 0.5) * 5, 0);
+      if (topChatter === this.u || this.isDonator) {
+        ctx.save(); ctx.shadowColor = this.isDonator ? 'gold' : 'orangered'; ctx.shadowBlur = 15;
+        ctx.strokeStyle = this.isDonator ? 'rgba(255,215,0,0.4)' : 'rgba(255,69,0,0.4)'; ctx.lineWidth = 8;
+        ctx.beginPath(); ctx.arc(0, -30, 22, 0, 6.28); ctx.stroke(); ctx.restore();
+      }
       ctx.strokeStyle = this.c; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
       if (currentScene === 'trench' || currentScene === 'bus') this.drawHead();
       else if (currentScene !== 'free') this.drawSit();
       else if (this.sl && Math.abs(this.vx) < 0.1) this.drawSleep();
       else this.drawStand();
 
-      const ny = (currentScene === 'trench' || currentScene === 'bus') ? -38 : -68;
+      const ny = (currentScene === 'trench' || currentScene === 'bus') ? -42 : -72;
       ctx.font = 'bold 16px Arial'; ctx.textAlign = 'center'; ctx.fillStyle = this.c; ctx.strokeStyle = 'black'; ctx.lineWidth = 3.5;
       ctx.strokeText(this.u, 0, ny); ctx.fillText(this.u, 0, ny);
       if (this.ms && Date.now() - this.mt < 6000) this.drawMsg(this.ms, ny - 22);
       ctx.restore();
     }
+    drawPet() {
+      ctx.save(); const bounce = Math.abs(Math.sin(Date.now() / 150)) * 3;
+      ctx.translate(this.petX, canvas.height - 15 - bounce);
+      ctx.strokeStyle = '#FFD700'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-8, -8); ctx.lineTo(6, -8); ctx.stroke();
+      ctx.beginPath(); ctx.arc(8, -12, 4, 0, 6.28); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-6, -8); ctx.lineTo(-8, 0); ctx.moveTo(4, -8); ctx.lineTo(6, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-8, -8); ctx.lineTo(-12, -13 + Math.sin(Date.now() / 80) * 3); ctx.stroke();
+      ctx.restore();
+    }
+    drawHatAndBadges(headY) {
+      if (this.rl === 'sub') {
+        ctx.fillStyle = 'gold'; ctx.beginPath();
+        ctx.moveTo(-7, headY - 9); ctx.lineTo(-8, headY - 17); ctx.lineTo(-3, headY - 13);
+        ctx.lineTo(0, headY - 19); ctx.lineTo(3, headY - 13); ctx.lineTo(8, headY - 17); ctx.lineTo(7, headY - 9); ctx.fill(); return;
+      }
+      if (this.rl === 'vip' && !this.hat) {
+        ctx.fillStyle = 'cyan'; ctx.beginPath();
+        ctx.moveTo(0, headY - 20); ctx.lineTo(5, headY - 14); ctx.lineTo(0, headY - 8); ctx.lineTo(-5, headY - 14); ctx.fill(); return;
+      }
+      if (this.hat === 'кепка') { ctx.fillStyle = '#FF3333'; ctx.fillRect(-9, headY - 11, 18, 4); ctx.fillRect(-2, headY - 11, 14, 2); }
+      else if (this.hat === 'цилиндр') { ctx.fillStyle = '#222'; ctx.fillRect(-10, headY - 10, 20, 3); ctx.fillRect(-6, headY - 22, 12, 12); }
+      else if (this.hat === 'наушники') {
+        ctx.strokeStyle = '#00FFFF'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, headY, 11, 3.14, 0); ctx.stroke();
+        ctx.fillStyle = '#00FFFF'; ctx.fillRect(-12, headY - 3, 4, 7); ctx.fillRect(8, headY - 3, 4, 7);
+      } else if (this.hat === 'ушки') {
+        ctx.fillStyle = 'hotpink'; ctx.beginPath();
+        ctx.moveTo(-8, headY - 7); ctx.lineTo(-5, headY - 17); ctx.lineTo(-1, headY - 8);
+        ctx.moveTo(8, headY - 7); ctx.lineTo(5, headY - 17); ctx.lineTo(1, headY - 8); ctx.fill();
+      } else if (this.hat === 'рожки') {
+        ctx.fillStyle = 'red'; ctx.beginPath();
+        ctx.moveTo(-7, headY - 7); ctx.lineTo(-9, headY - 16); ctx.lineTo(-2, headY - 8);
+        ctx.moveTo(7, headY - 7); ctx.lineTo(9, headY - 16); ctx.lineTo(2, headY - 8); ctx.fill();
+      }
+    }
+    drawWeapon(handX, handY) {
+      if (this.rl === 'mod' && !this.weapon) {
+        ctx.fillStyle = 'dodgerblue'; ctx.strokeStyle = 'white'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(handX, handY, 7, 0, 6.28); ctx.fill(); ctx.stroke(); return;
+      }
+      if (this.weapon === 'меч') {
+        ctx.strokeStyle = 'silver'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(handX, handY); ctx.lineTo(handX + 14, handY - 16); ctx.stroke();
+        ctx.strokeStyle = 'gold'; ctx.beginPath(); ctx.moveTo(handX - 2, handY - 4); ctx.lineTo(handX + 5, handY + 2); ctx.stroke();
+      } else if (this.weapon === 'лазер') {
+        ctx.strokeStyle = '#00FF00'; ctx.shadowColor = '#00FF00'; ctx.shadowBlur = 8; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(handX, handY); ctx.lineTo(handX + 16, handY - 18); ctx.stroke(); ctx.shadowBlur = 0;
+      } else if (this.weapon === 'сковородка') {
+        ctx.strokeStyle = '#333'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(handX, handY); ctx.lineTo(handX + 10, handY - 8); ctx.stroke();
+        ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(handX + 13, handY - 11, 6, 0, 6.28); ctx.fill();
+      } else if (this.weapon === 'палочка') {
+        ctx.strokeStyle = '#8B4513'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(handX, handY); ctx.lineTo(handX + 12, handY - 12); ctx.stroke();
+        ctx.fillStyle = 'gold'; ctx.beginPath(); ctx.arc(handX + 13, handY - 13, 3, 0, 6.28); ctx.fill();
+      }
+    }
     drawStand() {
       const b = Math.abs(this.vx) > 0.1 ? Math.abs(Math.sin(this.wc)) * 3 : 0, s = Math.abs(this.vx) > 0.1 ? Math.sin(this.wc) * 8 : 0;
+      if (this.isDonator) { ctx.fillStyle = 'rgba(255, 215, 0, 0.75)'; ctx.beginPath(); ctx.moveTo(0, -35 - b); ctx.lineTo(-14 - s * 0.5, -10); ctx.lineTo(6, -12); ctx.fill(); }
       ctx.beginPath(); ctx.arc(0, -45 - b, 9, 0, 6.28); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -36 - b); ctx.lineTo(0, -16 - b); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -32 - b); ctx.lineTo(-10 - s * 0.5, -20 - b); ctx.moveTo(0, -32 - b); ctx.lineTo(10 + s * 0.5, -20 - b); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -16 - b); ctx.lineTo(-7 + s, 0); ctx.moveTo(0, -16 - b); ctx.lineTo(7 - s, 0); ctx.stroke();
+      this.drawHatAndBadges(-45 - b); this.drawWeapon(10 + s * 0.5, -20 - b);
     }
     drawSit() {
+      if (currentScene === 'campfire') { ctx.fillStyle = '#5C3A21'; ctx.strokeStyle = '#2E1A0D'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(-14, -4, 28, 12, 4); ctx.fill(); ctx.stroke(); }
+      else if (currentScene === 'tavern') { ctx.strokeStyle = '#4A2E1B'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(8, 0); ctx.moveTo(0, 0); ctx.lineTo(0, 22); ctx.stroke(); }
+      ctx.strokeStyle = this.c; ctx.lineWidth = 3.5;
       ctx.beginPath(); ctx.arc(0, -42, 9, 0, 6.28); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -33); ctx.lineTo(0, -14); ctx.lineTo(12, -14); ctx.lineTo(12, 0); ctx.stroke();
+      this.drawHatAndBadges(-42);
       ctx.beginPath();
-      if (this.ca === 'cheers') { ctx.moveTo(0, -28); ctx.lineTo(14, -40); ctx.stroke(); ctx.fillStyle = 'gold'; ctx.fillRect(10, -48, 8, 10); }
-      else if (this.ca === 'marsh') { ctx.moveTo(0, -28); ctx.lineTo(18, -26); ctx.stroke(); ctx.strokeStyle = '#8B4513'; ctx.beginPath(); ctx.moveTo(14, -26); ctx.lineTo(32, -32); ctx.stroke(); ctx.fillStyle = 'white'; ctx.fillRect(30, -36, 7, 7); }
-      else { ctx.moveTo(0, -28); ctx.lineTo(10, -20); ctx.stroke(); }
+      if (currentScene === 'tavern') {
+        const mugY = this.ca === 'cheers' ? -46 : -26, mugX = this.ca === 'cheers' ? 14 : 11;
+        ctx.moveTo(0, -28); ctx.lineTo(mugX, mugY + 6); ctx.stroke();
+        ctx.fillStyle = '#FFA500'; ctx.fillRect(mugX - 3, mugY, 9, 11);
+        ctx.fillStyle = '#FFFFFF'; ctx.fillRect(mugX - 4, mugY - 3, 11, 4);
+      } else if (this.ca === 'marsh') {
+        ctx.moveTo(0, -28); ctx.lineTo(18, -26); ctx.stroke();
+        ctx.strokeStyle = '#8B4513'; ctx.beginPath(); ctx.moveTo(14, -26); ctx.lineTo(32, -32); ctx.stroke();
+        ctx.fillStyle = 'white'; ctx.fillRect(30, -36, 7, 7);
+      } else { ctx.moveTo(0, -28); ctx.lineTo(10, -20); ctx.stroke(); }
     }
     drawHead() {
       ctx.beginPath(); ctx.arc(0, -18, 9, 0, 6.28); ctx.stroke();
-      if (currentScene === 'trench') {
+      if (currentScene === 'bus') { ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(0, 5); ctx.stroke(); this.drawHatAndBadges(-18); }
+      else if (currentScene === 'trench') {
         ctx.fillStyle = '#4B5320'; ctx.beginPath(); ctx.arc(0, -20, 10, 3.14, 0); ctx.fill();
-        if (this.ca === 'fire') { ctx.fillStyle = 'orange'; ctx.beginPath(); ctx.arc(16, -14, 6 + Math.random() * 4, 0, 6.28); ctx.fill(); }
+        if (this.ca === 'fire') { ctx.fillStyle = 'orange'; ctx.beginPath(); ctx.arc(-16, -14, 6 + Math.random() * 4, 0, 6.28); ctx.fill(); }
       }
     }
     drawSleep() {
@@ -154,37 +240,42 @@
       }
     }
   }
-
   function drawBg() {
-    const by = canvas.height;
+    const rm = canvas.width - 440, by = canvas.height;
     if (currentScene === 'cinema') {
-      if (viewers.size > 5) { ctx.fillStyle = '#5c1919'; ctx.strokeStyle = '#2b0909'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(65, by - 105, 310, 45, 8); ctx.fill(); ctx.stroke(); }
-      ctx.fillStyle = '#8B2626'; ctx.strokeStyle = '#3d0c0c'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(65, by - 50, 310, 45, 8); ctx.fill(); ctx.stroke();
+      if (viewers.size > 5) { ctx.fillStyle = '#5c1919'; ctx.strokeStyle = '#2b0909'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(rm + 35, by - 108, 325, 45, 8); ctx.fill(); ctx.stroke(); }
+      ctx.fillStyle = '#8B2626'; ctx.strokeStyle = '#3d0c0c'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(rm + 35, by - 50, 325, 45, 8); ctx.fill(); ctx.stroke();
     } else if (currentScene === 'campfire') {
-      const fx = 240, fy = by - 15, fl = Math.sin(Date.now() / 90) * 5;
+      const fx = canvas.width - 230, fy = by - 15, fl = Math.sin(Date.now() / 90) * 5;
       ctx.strokeStyle = '#5C3A21'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(fx - 20, fy); ctx.lineTo(fx + 20, fy - 10); ctx.moveTo(fx + 20, fy); ctx.lineTo(fx - 20, fy - 10); ctx.stroke();
       ctx.fillStyle = 'rgba(255,100,0,0.85)'; ctx.beginPath(); ctx.moveTo(fx - 18, fy - 6); ctx.quadraticCurveTo(fx, fy - 55 - fl, fx + 18, fy - 6); ctx.fill();
       ctx.fillStyle = 'rgba(255,220,50,0.9)'; ctx.beginPath(); ctx.moveTo(fx - 10, fy - 6); ctx.quadraticCurveTo(fx, fy - 35 + fl, fx + 10, fy - 6); ctx.fill();
     } else if (currentScene === 'tavern') {
-      ctx.fillStyle = '#6B4226'; ctx.strokeStyle = '#3B2212'; ctx.lineWidth = 3; ctx.fillRect(50, by - 35, 390, 35); ctx.strokeRect(50, by - 35, 390, 35);
+      ctx.fillStyle = '#3B2212'; ctx.fillRect(rm + 20, by - 125, 395, 125);
+      ctx.fillStyle = '#5C3A21'; ctx.fillRect(rm + 35, by - 95, 365, 8);
+      ctx.fillStyle = '#8B4513'; ctx.beginPath(); ctx.arc(rm + 75, by - 108, 12, 0, 6.28); ctx.arc(rm + 115, by - 108, 12, 0, 6.28); ctx.fill();
+      ctx.fillStyle = '#6B4226'; ctx.strokeStyle = '#2E1A0D'; ctx.lineWidth = 3; ctx.fillRect(rm + 20, by - 36, 395, 36); ctx.strokeRect(rm + 20, by - 36, 395, 36);
     }
   }
 
   function drawFg() {
-    const by = canvas.height;
+    const rm = canvas.width - 440, by = canvas.height;
     if (currentScene === 'trench') {
       ctx.fillStyle = '#C2B280'; ctx.strokeStyle = '#5C5337'; ctx.lineWidth = 2.5;
-      for (let r = 0; r < 2; r++) for (let c = 0; c < 7; c++) { ctx.beginPath(); ctx.roundRect(55 + c * 52 + (r % 2) * 15, by - 22 - r * 16, 50, 18, 6); ctx.fill(); ctx.stroke(); }
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 7; c++) { ctx.beginPath(); ctx.roundRect(rm + 30 + c * 52 + (r % 2) * 15, by - 22 - r * 16, 50, 18, 6); ctx.fill(); ctx.stroke(); }
     } else if (currentScene === 'bus') {
       ctx.save(); ctx.translate(0, busJumpOffset);
-      ctx.fillStyle = 'rgba(255,200,0,0.9)'; ctx.strokeStyle = '#222'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(55, by - 95, 390, 80, 14); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,200,0,0.92)'; ctx.strokeStyle = '#222'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(rm + 35, by - 95, 385, 80, 14); ctx.fill(); ctx.stroke();
       ctx.globalCompositeOperation = 'destination-out';
-      for (let i = 0; i < 6; i++) ctx.fillRect(72 + i * 58, by - 82, 46, 36);
+      for (let i = 0; i < 6; i++) ctx.fillRect(rm + 46 + i * 58, by - 84, 44, 42);
       ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(120, by - 12, 14, 0, 6.28); ctx.arc(380, by - 12, 14, 0, 6.28); ctx.fill();
+      ctx.strokeStyle = '#222'; ctx.lineWidth = 2.5;
+      for (let i = 0; i < 6; i++) ctx.strokeRect(rm + 46 + i * 58, by - 84, 44, 42);
+      ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(rm + 95, by - 12, 14, 0, 6.28); ctx.arc(rm + 360, by - 12, 14, 0, 6.28); ctx.fill();
       ctx.restore();
     }
   }
+
   function nth(arr, n) {
     let i = 0, res;
     for (const v of arr) { if (i === n) { res = v; break; } i++; }
@@ -194,8 +285,7 @@
   function connect() {
     const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
     ws.onopen = () => {
-      ws.send('CAP REQ :twitch.tv/tags');
-      ws.send('PASS SCHMOOPIIE');
+      ws.send('CAP REQ :twitch.tv/tags'); ws.send('PASS SCHMOOPIIE');
       ws.send('NICK justinfan' + Math.floor(Math.random() * 89999 + 10000));
       ws.send('JOIN #' + CHANNEL_NAME);
       statusEl.innerText = 'Подключено: ' + CHANNEL_NAME;
@@ -207,23 +297,24 @@
         if (!l) return;
         if (l.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); return; }
         if (l.includes('PRIVMSG')) {
-          let cl = '', dn = '', md = false;
+          let cl = '', dn = '', rl = '', md = false;
           if (l.startsWith('@')) {
             l.slice(1, l.indexOf(' ')).split(';').forEach((t) => {
               const p = t.split('='), pk = nth(p, 0), pv = nth(p, 1);
               if (pk === 'color' && pv) cl = pv;
               if (pk === 'display-name' && pv) dn = pv;
-              if (pk === 'badges' && pv && (pv.includes('broadcaster') || pv.includes('moderator'))) md = true;
+              if (pk === 'badges' && pv) {
+                if (pv.includes('broadcaster') || pv.includes('moderator')) { md = true; rl = 'mod'; }
+                else if (pv.includes('subscriber')) rl = 'sub';
+                else if (pv.includes('vip')) rl = 'vip';
+              }
             });
           }
-          const ex = l.indexOf('!');
-          const fu = ex !== -1 ? l.slice(l.lastIndexOf(':', ex) + 1, ex) : 'Viewer';
-          const u = dn || fu;
-          const msg = l.slice(l.indexOf(':', l.indexOf('PRIVMSG')) + 1);
-          const low = msg.trim().toLowerCase();
-
-          if (!viewers.has(u)) viewers.set(u, new Stickman(u, cl));
+          const ex = l.indexOf('!'), fu = ex !== -1 ? l.slice(l.lastIndexOf(':', ex) + 1, ex) : 'Viewer';
+          const u = dn || fu, msg = l.slice(l.indexOf(':', l.indexOf('PRIVMSG')) + 1), low = msg.trim().toLowerCase();
+          if (!viewers.has(u)) viewers.set(u, new Stickman(u, cl, rl));
           const m = viewers.get(u);
+          if (rl) m.rl = rl;
 
           if (low.startsWith('!сцена ') && md) {
             const sc = low.replace('!сцена ', '').trim();
@@ -235,16 +326,42 @@
             else if (sc === 'свобода' || sc === 'перерыв') { currentScene = 'free'; showBanner('🎉 Сцена: Свободный режим!'); }
             return;
           }
+          if (low.startsWith('!донатер ') && md) {
+            const targetName = low.replace('!донатер ', '').replace('@', '').trim();
+            viewers.forEach((v, k) => {
+              if (k.toLowerCase() === targetName) {
+                v.isDonator = true; v.wake();
+                addParticles(v.x, v.y - 40, '💸', 12, 4);
+                showBanner('👑 Новый донатер: ' + k + '!', 6);
+              }
+            });
+            return;
+          }
+          if (low.startsWith('!шапка ')) {
+            const h = low.replace('!шапка ', '').trim();
+            m.wake(); m.hat = (h === 'снять') ? '' : h; return;
+          }
+          if (low.startsWith('!оружие ')) {
+            const w = low.replace('!оружие ', '').trim();
+            m.wake(); m.weapon = (w === 'снять') ? '' : w; return;
+          }
 
-          if (low === '!попкорн' && currentScene === 'cinema') { m.wake(); addParticles(m.x, m.y - 45, '🍿', 6); }
-          else if (low === '!огонь' && currentScene === 'trench') m.act('fire', 40);
+          if (low === '!попкорн' && currentScene === 'cinema') {
+            m.wake();
+            const superThrow = Math.random() < 0.1 ? 8 : 2;
+            addParticles(m.x, m.y - 45, '🍿', 6, superThrow);
+          } else if (low === '!огонь' && currentScene === 'trench') m.act('fire', 40);
           else if (low === '!пригнуться' && currentScene === 'trench') m.act('duck', 180);
           else if (low === '!зефир' && currentScene === 'campfire') m.act('marsh', 240);
           else if (low === '!страх' && currentScene === 'campfire') m.act('fear', 120);
-          else if (low === '!чокнуться' && currentScene === 'tavern') { m.act('cheers', 90); addParticles(m.x + 12, m.y - 48, '✨', 4); }
+          else if (low === '!чокнуться' && currentScene === 'tavern') { m.act('cheers', 90); addParticles(m.x + 12, m.y - 52, '🍺', 5, 2); }
           else if (low === '!кочка' && currentScene === 'bus') { m.wake(); if (busJumpOffset >= 0) busJumpVel = -12; }
           else if (low === '!прыжок' && currentScene === 'free') { m.wake(); if (m.y >= canvas.height - 15) m.vy = Math.random() < 0.1 ? -22 : -10; }
-          else m.say(msg);
+          else {
+            m.msgCount++;
+            updateTopChatter();
+            m.say(msg);
+          }
         }
       });
     };
@@ -256,18 +373,24 @@
   function animate() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (busJumpOffset < 0 || busJumpVel < 0) {
-      busJumpOffset += busJumpVel;
-      busJumpVel += 0.8;
+      busJumpOffset += busJumpVel; busJumpVel += 0.8;
       if (busJumpOffset >= 0) { busJumpOffset = 0; busJumpVel = 0; }
     }
     drawBg();
-    let idx = 0;
-    viewers.forEach((m) => { m.update(idx); m.draw(); idx++; });
+    let idx = 0; viewers.forEach((m) => { m.update(idx); m.draw(); idx++; });
     drawFg();
+
+    const nb = [];
+    bullets.forEach((b) => {
+      b.x += b.vx;
+      ctx.fillStyle = '#FFD700'; ctx.fillRect(b.x, b.y, 12, 3);
+      if (b.x > 0) nb.push(b);
+    });
+    bullets = nb;
 
     const np = [];
     particles.forEach((p) => {
-      p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--;
+      p.x += p.vx; p.y += p.vy; p.vy += 0.18; p.life--;
       ctx.font = '18px Arial'; ctx.fillText(p.icon, p.x, p.y);
       if (p.life > 0) np.push(p);
     });
