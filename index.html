@@ -2,54 +2,18 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <title>Twitch Stickmen Overlay — Stage 1</title>
+  <title>Twitch Stickmen Stage 1</title>
   <style>
-    body, html {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      background: transparent;
-      font-family: 'Segoe UI', Arial, sans-serif;
-    }
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: Arial, sans-serif; }
     canvas { display: block; }
-    #status {
-      position: fixed;
-      top: 15px;
-      right: 15px;
-      background: rgba(0, 0, 0, 0.85);
-      color: #00FF88;
-      padding: 8px 14px;
-      border-radius: 6px;
-      font-size: 14px;
-      font-weight: bold;
-      z-index: 100;
-    }
-    #banner {
-      position: fixed;
-      top: 50px;
-      left: 50%;
-      transform: translateX(-50%);
-      background: rgba(0, 0, 0, 0.85);
-      color: #FFD700;
-      border: 2px solid #FFD700;
-      padding: 10px 24px;
-      border-radius: 8px;
-      font-size: 18px;
-      font-weight: bold;
-      text-align: center;
-      display: none;
-      z-index: 100;
-    }
+    #status { position: fixed; top: 15px; right: 15px; background: rgba(0,0,0,0.85); color: #00FF88; padding: 8px 14px; border-radius: 6px; font-size: 14px; font-weight: bold; z-index: 100; }
+    #banner { position: fixed; top: 50px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.85); color: #FFD700; border: 2px solid #FFD700; padding: 10px 24px; border-radius: 8px; font-size: 18px; font-weight: bold; text-align: center; display: none; z-index: 100; }
   </style>
 </head>
 <body>
-
 <div id="status">Подключение к Twitch...</div>
 <div id="banner"></div>
 <canvas id="canvas"></canvas>
-
 <script>
   const CHANNEL_NAME = 'ilya9th';
   const statusEl = document.getElementById('status');
@@ -57,289 +21,154 @@
   const canvas = document.getElementById('canvas');
   const ctx = canvas.getContext('2d');
 
-  function resize() {
-    canvas.width = window.innerWidth || 1920;
-    canvas.height = window.innerHeight || 1080;
-  }
+  function resize() { canvas.width = window.innerWidth || 1920; canvas.height = window.innerHeight || 1080; }
   window.addEventListener('resize', resize);
   resize();
 
   const viewers = new Map();
   let particles = [];
   let currentScene = 'free';
-  let busJumpOffset = 0;
-  let busJumpVel = 0;
-  let bannerTimeout = null;
+  let busJumpOffset = 0, busJumpVel = 0, bannerTimeout = null;
 
-  function showBanner(text, seconds = 5) {
+  function showBanner(text, sec = 5) {
     bannerEl.innerText = text;
     bannerEl.style.display = 'block';
     clearTimeout(bannerTimeout);
-    bannerTimeout = setTimeout(() => {
-      bannerEl.style.display = 'none';
-    }, seconds * 1000);
+    bannerTimeout = setTimeout(() => { bannerEl.style.display = 'none'; }, sec * 1000);
   }
 
-  function getUniqueColor(username) {
-    let hash = 0;
-    for (let i = 0; i < username.length; i++) {
-      hash = username.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    return `hsl(${Math.abs(hash % 360)}, 85%, 65%)`;
+  function getUniqueColor(u) {
+    let h = 0;
+    for (let i = 0; i < u.length; i++) h = u.charCodeAt(i) + ((h << 5) - h);
+    return `hsl(${Math.abs(h % 360)}, 85%, 65%)`;
   }
 
   function addParticles(px, py, icon, count = 5) {
     for (let i = 0; i < count; i++) {
-      particles.push({
-        x: px,
-        y: py,
-        vx: (Math.random() - 0.5) * 5,
-        vy: -Math.random() * 4 - 2,
-        icon: icon,
-        life: 50
-      });
+      particles.push({ x: px, y: py, vx: (Math.random() - 0.5) * 5, vy: -Math.random() * 4 - 2, icon: icon, life: 50 });
     }
   }
 
   function getSceneSlot(index) {
-    const baseX = 240;
-    const baseY = canvas.height - 20;
-
-    if (currentScene === 'cinema') {
-      const row = Math.floor(index / 5);
-      const col = index % 5;
-      return { x: 90 + col * 65, y: baseY - 22 - row * 55 };
-    }
-    if (currentScene === 'trench') {
-      const row = Math.floor(index / 6);
-      const col = index % 6;
-      return { x: 80 + col * 55, y: baseY - 10 - row * 25 };
-    }
+    const baseX = 240, baseY = canvas.height - 20;
+    if (currentScene === 'cinema') return { x: 90 + (index % 5) * 65, y: baseY - 22 - Math.floor(index / 5) * 55 };
+    if (currentScene === 'trench') return { x: 80 + (index % 6) * 55, y: baseY - 10 - Math.floor(index / 6) * 25 };
     if (currentScene === 'campfire') {
-      const side = index % 2 === 0 ? -1 : 1;
-      const tier = Math.floor(index / 2);
+      const side = index % 2 === 0 ? -1 : 1, tier = Math.floor(index / 2);
       return { x: baseX + side * (75 + tier * 50), y: baseY - (tier % 2) * 20 };
     }
-    if (currentScene === 'tavern') {
-      const col = index % 7;
-      const row = Math.floor(index / 7);
-      return { x: 75 + col * 55, y: baseY - 25 - row * 50 };
-    }
-    if (currentScene === 'bus') {
-      const col = index % 6;
-      return { x: 95 + col * 58, y: baseY - 35 };
-    }
+    if (currentScene === 'tavern') return { x: 75 + (index % 7) * 55, y: baseY - 25 - Math.floor(index / 7) * 50 };
+    if (currentScene === 'bus') return { x: 95 + (index % 6) * 58, y: baseY - 35 };
     return null;
   }
 
   class Stickman {
-    constructor(username, color) {
-      this.username = username;
-      this.color = color || getUniqueColor(username);
-      this.x = Math.random() * (canvas.width - 200) + 100;
-      this.y = canvas.height - 15;
-      this.vx = 0;
-      this.vy = 0;
-      this.targetX = this.x;
-      this.targetY = this.y;
-      this.lastActive = Date.now();
-      this.isSleeping = false;
-      this.sleepCorner = Math.random() < 0.5 ? 50 : canvas.width - 50;
-      this.message = '';
-      this.messageTime = 0;
-      this.walkCycle = 0;
-      this.actionTimer = 0;
-      this.currentAction = '';
+    constructor(u, c) {
+      this.u = u; this.c = c || getUniqueColor(u);
+      this.x = Math.random() * (canvas.width - 200) + 100; this.y = canvas.height - 15;
+      this.vx = 0; this.vy = 0; this.tx = this.x; this.ty = this.y;
+      this.la = Date.now(); this.sl = false; this.sc = Math.random() < 0.5 ? 50 : canvas.width - 50;
+      this.ms = ''; this.mt = 0; this.wc = 0; this.at = 0; this.ca = '';
     }
-
-    wakeUp() {
-      this.lastActive = Date.now();
-      if (this.isSleeping) {
-        this.isSleeping = false;
-        if (currentScene === 'free') {
-          this.targetX = Math.random() * (canvas.width - 200) + 100;
-        }
-      }
-    }
-
-    say(text) {
-      this.wakeUp();
-      this.message = text;
-      this.messageTime = Date.now();
-    }
-
-    doAction(actName, duration = 120) {
-      this.wakeUp();
-      this.currentAction = actName;
-      this.actionTimer = duration;
-    }
-
-    update(slotIndex) {
-      const now = Date.now();
-
-      if (currentScene === 'free' && !this.isSleeping && now - this.lastActive > 1200000) {
-        this.isSleeping = true;
-        this.targetX = this.sleepCorner;
-      }
-
+    wake() { this.la = Date.now(); if (this.sl) { this.sl = false; if (currentScene === 'free') this.tx = Math.random() * (canvas.width - 200) + 100; } }
+    say(t) { this.wake(); this.ms = t; this.mt = Date.now(); }
+    act(name, dur = 120) { this.wake(); this.ca = name; this.at = dur; }
+    update(idx) {
+      if (currentScene === 'free' && !this.sl && Date.now() - this.la > 1200000) { this.sl = true; this.tx = this.sc; }
       if (currentScene !== 'free') {
-        this.isSleeping = false;
-        const slot = getSceneSlot(slotIndex);
-        if (slot) {
-          this.targetX = slot.x;
-          this.targetY = slot.y;
-        }
-        const dx = this.targetX - this.x;
-        if (Math.abs(dx) > 3) {
-          this.vx = dx > 0 ? 4 : -4;
-          this.x += this.vx;
-          this.walkCycle += 0.3;
-        } else {
-          this.x = this.targetX;
-          this.vx = 0;
-        }
-        this.y += (this.targetY - this.y) * 0.2;
+        this.sl = false;
+        const slot = getSceneSlot(idx);
+        if (slot) { this.tx = slot.x; this.ty = slot.y; }
+        const dx = this.tx - this.x;
+        if (Math.abs(dx) > 3) { this.vx = dx > 0 ? 4 : -4; this.x += this.vx; this.wc += 0.3; }
+        else { this.x = this.tx; this.vx = 0; }
+        this.y += (this.ty - this.y) * 0.2;
       } else {
-        this.targetY = canvas.height - 15;
-        if (Math.abs(this.x - this.targetX) > 4) {
-          this.vx = this.targetX > this.x ? 1.5 : -1.5;
-          this.x += this.vx;
-          this.walkCycle += 0.25;
-        } else {
-          this.vx = 0;
-          if (!this.isSleeping && Math.random() < 0.008) {
-            this.targetX = Math.random() * (canvas.width - 140) + 70;
-          }
-        }
+        this.ty = canvas.height - 15;
+        if (Math.abs(this.x - this.tx) > 4) { this.vx = this.tx > this.x ? 1.5 : -1.5; this.x += this.vx; this.wc += 0.25; }
+        else { this.vx = 0; if (!this.sl && Math.random() < 0.008) this.tx = Math.random() * (canvas.width - 140) + 70; }
         this.y += this.vy;
-        if (this.y < canvas.height - 15) {
-          this.vy += 0.6;
-        } else {
-          this.y = canvas.height - 15;
-          this.vy = 0;
-        }
+        if (this.y < canvas.height - 15) this.vy += 0.6; else { this.y = canvas.height - 15; this.vy = 0; }
       }
-
-      if (this.actionTimer > 0) {
-        this.actionTimer--;
-        if (this.actionTimer === 0) this.currentAction = '';
-      }
+      if (this.at > 0) { this.at--; if (this.at === 0) this.ca = ''; }
     }
-
     draw() {
       ctx.save();
-      let drawY = this.y;
-      if (currentScene === 'bus') drawY += busJumpOffset;
-      if (currentScene === 'trench' && this.currentAction === 'duck') drawY += 16;
+      let dy = this.y + (currentScene === 'bus' ? busJumpOffset : 0) + (currentScene === 'trench' && this.ca === 'duck' ? 16 : 0);
+      ctx.translate(this.x, dy);
+      if (this.ca === 'fear') ctx.translate((Math.random() - 0.5) * 5, 0);
+      ctx.strokeStyle = this.c; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+      if (currentScene === 'trench' || currentScene === 'bus') this.drawHead();
+      else if (currentScene !== 'free') this.drawSit();
+      else if (this.sl && Math.abs(this.vx) < 0.1) this.drawSleep();
+      else this.drawStand();
 
-      ctx.translate(this.x, drawY);
-
-      if (this.currentAction === 'fear') {
-        ctx.translate((Math.random() - 0.5) * 5, 0);
-      }
-
-      ctx.strokeStyle = this.color;
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-
-      if (currentScene === 'trench' || currentScene === 'bus') {
-        this.drawUpperBodyOnly();
-      } else if (currentScene !== 'free') {
-        this.drawSitting();
-      } else if (this.isSleeping && Math.abs(this.vx) < 0.1) {
-        this.drawSleeping();
-      } else {
-        this.drawStanding();
-      }
-
-      const nameY = (currentScene === 'trench' || currentScene === 'bus') ? -38 : -68;
-      ctx.font = 'bold 16px Segoe UI, Arial';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = this.color;
-      ctx.strokeStyle = 'black';
-      ctx.lineWidth = 3.5;
-      ctx.strokeText(this.username, 0, nameY);
-      ctx.fillText(this.username, 0, nameY);
-
-      if (this.message && Date.now() - this.messageTime < 6000) {
-        this.drawMessage(this.message, nameY - 22);
-      }
-
+      const ny = (currentScene === 'trench' || currentScene === 'bus') ? -38 : -68;
+      ctx.font = 'bold 16px Arial'; ctx.textAlign = 'center'; ctx.fillStyle = this.c; ctx.strokeStyle = 'black'; ctx.lineWidth = 3.5;
+      ctx.strokeText(this.u, 0, ny); ctx.fillText(this.u, 0, ny);
+      if (this.ms && Date.now() - this.mt < 6000) this.drawMsg(this.ms, ny - 22);
       ctx.restore();
     }
-
-    drawStanding() {
-      const bob = Math.abs(this.vx) > 0.1 ? Math.abs(Math.sin(this.walkCycle)) * 3 : 0;
-      const swing = Math.abs(this.vx) > 0.1 ? Math.sin(this.walkCycle) * 8 : 0;
-
-      ctx.beginPath(); ctx.arc(0, -45 - bob, 9, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, -36 - bob); ctx.lineTo(0, -16 - bob); ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, -32 - bob); ctx.lineTo(-10 - swing * 0.5, -20 - bob);
-      ctx.moveTo(0, -32 - bob); ctx.lineTo(10 + swing * 0.5, -20 - bob);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, -16 - bob); ctx.lineTo(-7 + swing, 0);
-      ctx.moveTo(0, -16 - bob); ctx.lineTo(7 - swing, 0);
-      ctx.stroke();
+    drawStand() {
+      const b = Math.abs(this.vx) > 0.1 ? Math.abs(Math.sin(this.wc)) * 3 : 0, s = Math.abs(this.vx) > 0.1 ? Math.sin(this.wc) * 8 : 0;
+      ctx.beginPath(); ctx.arc(0, -45 - b, 9, 0, 6.28); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -36 - b); ctx.lineTo(0, -16 - b); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -32 - b); ctx.lineTo(-10 - s * 0.5, -20 - b); ctx.moveTo(0, -32 - b); ctx.lineTo(10 + s * 0.5, -20 - b); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -16 - b); ctx.lineTo(-7 + s, 0); ctx.moveTo(0, -16 - b); ctx.lineTo(7 - s, 0); ctx.stroke();
     }
-
-    drawSitting() {
-      ctx.beginPath(); ctx.arc(0, -42, 9, 0, Math.PI * 2); ctx.stroke();
+    drawSit() {
+      ctx.beginPath(); ctx.arc(0, -42, 9, 0, 6.28); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -33); ctx.lineTo(0, -14); ctx.lineTo(12, -14); ctx.lineTo(12, 0); ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(0, -33); ctx.lineTo(0, -14);
-      ctx.lineTo(12, -14); ctx.lineTo(12, 0);
-      ctx.stroke();
-
-      ctx.beginPath();
-      if (this.currentAction === 'cheers') {
-        ctx.moveTo(0, -28); ctx.lineTo(14, -40);
-        ctx.stroke();
-        ctx.fillStyle = 'gold';
-        ctx.fillRect(10, -48, 8, 10);
-      } else if (this.currentAction === 'marshmallow') {
-        ctx.moveTo(0, -28); ctx.lineTo(18, -26);
-        ctx.stroke();
-        ctx.strokeStyle = '#8B4513';
-        ctx.beginPath(); ctx.moveTo(14, -26); ctx.lineTo(32, -32); ctx.stroke();
-        ctx.fillStyle = 'white';
-        ctx.fillRect(30, -36, 7, 7);
-      } else {
-        ctx.moveTo(0, -28); ctx.lineTo(10, -20);
-        ctx.stroke();
-      }
+      if (this.ca === 'cheers') { ctx.moveTo(0, -28); ctx.lineTo(14, -40); ctx.stroke(); ctx.fillStyle = 'gold'; ctx.fillRect(10, -48, 8, 10); }
+      else if (this.ca === 'marsh') { ctx.moveTo(0, -28); ctx.lineTo(18, -26); ctx.stroke(); ctx.strokeStyle = '#8B4513'; ctx.beginPath(); ctx.moveTo(14, -26); ctx.lineTo(32, -32); ctx.stroke(); ctx.fillStyle = 'white'; ctx.fillRect(30, -36, 7, 7); }
+      else { ctx.moveTo(0, -28); ctx.lineTo(10, -20); ctx.stroke(); }
     }
-
-    drawUpperBodyOnly() {
-      ctx.beginPath(); ctx.arc(0, -18, 9, 0, Math.PI * 2); ctx.stroke();
+    drawHead() {
+      ctx.beginPath(); ctx.arc(0, -18, 9, 0, 6.28); ctx.stroke();
       if (currentScene === 'trench') {
-        ctx.fillStyle = '#4B5320';
-        ctx.beginPath();
-        ctx.arc(0, -20, 10, Math.PI, 0);
-        ctx.fill();
-        if (this.currentAction === 'fire') {
-          ctx.fillStyle = 'orange';
-          ctx.beginPath();
-          ctx.arc(16, -14, 6 + Math.random() * 4, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        ctx.fillStyle = '#4B5320'; ctx.beginPath(); ctx.arc(0, -20, 10, 3.14, 0); ctx.fill();
+        if (this.ca === 'fire') { ctx.fillStyle = 'orange'; ctx.beginPath(); ctx.arc(16, -14, 6 + Math.random() * 4, 0, 6.28); ctx.fill(); }
       }
     }
-
-    drawSleeping() {
-      ctx.beginPath(); ctx.arc(4, -24, 8, 0, Math.PI * 2); ctx.stroke();
+    drawSleep() {
+      ctx.beginPath(); ctx.arc(4, -24, 8, 0, 6.28); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(2, -16); ctx.lineTo(-4, 0); ctx.lineTo(12, 0); ctx.stroke();
-      const t = Date.now() / 600;
-      ctx.font = 'bold 14px Arial';
-      ctx.fillStyle = 'lightblue';
-      for (let i = 0; i < 3; i++) {
-        const o = (t + i * 0.33) % 1;
-        ctx.globalAlpha = 1 - o;
-        ctx.fillText('Z', 10 + o * 15, -30 - o * 25);
-      }
+      const t = Date.now() / 600; ctx.font = 'bold 14px Arial'; ctx.fillStyle = 'lightblue';
+      for (let i = 0; i < 3; i++) { const o = (t + i * 0.33) % 1; ctx.globalAlpha = 1 - o; ctx.fillText('Z', 10 + o * 15, -30 - o * 25); }
       ctx.globalAlpha = 1;
     }
+    drawMsg(text, yOff) {
+      const dt = text.length > 38 ? text.slice(0, 35) + '...' : text;
+      ctx.font = 'bold 17px Arial'; ctx.textAlign = 'center';
+      if (currentScene === 'free') {
+        const bw = ctx.measureText(dt).width + 22;
+        ctx.fillStyle = 'rgba(255,255,255,0.94)'; ctx.strokeStyle = 'black'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(-bw / 2, yOff - 24, bw, 30, 6); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = 'black'; ctx.fillText(dt, 0, yOff - 4);
+      } else {
+        ctx.fillStyle = 'white'; ctx.strokeStyle = 'rgba(0,0,0,0.9)'; ctx.lineWidth = 3.5;
+        ctx.strokeText(dt, 0, yOff); ctx.fillText(dt, 0, yOff);
+      }
+    }
+  }
 
-    drawMessage(text, yOffset) {
-      const display = text.length > 38 ? text.slice(0, 35) + '...' : text;
-      ctx.font = 'bold 17px Segoe UI, Arial';
+  function drawBg() {
+    const by = canvas.height;
+    if (currentScene === 'cinema') {
+      if (viewers.size > 5) { ctx.fillStyle = '#5c1919'; ctx.strokeStyle = '#2b0909'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(65, by - 105, 310, 45, 8); ctx.fill(); ctx.stroke(); }
+      ctx.fillStyle = '#8B2626'; ctx.strokeStyle = '#3d0c0c'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(65, by - 50, 310, 45, 8); ctx.fill(); ctx.stroke();
+    } else if (currentScene === 'campfire') {
+      const fx = 240, fy = by - 15, fl = Math.sin(Date.now() / 90) * 5;
+      ctx.strokeStyle = '#5C3A21'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(fx - 20, fy); ctx.lineTo(fx + 20, fy - 10); ctx.moveTo(fx + 20, fy); ctx.lineTo(fx - 20, fy - 10); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,100,0,0.85)'; ctx.beginPath(); ctx.moveTo(fx - 18, fy - 6); ctx.quadraticCurveTo(fx, fy - 55 - fl, fx + 18, fy - 6); ctx.fill();
+      ctx.fillStyle = 'rgba(255,220,50,0.9)'; ctx.beginPath(); ctx.moveTo(fx - 10, fy - 6); ctx.quadraticCurveTo(fx, fy - 35 + fl, fx + 10, fy - 6); ctx.fill();
+    } else if (currentScene === 'tavern') {
+      ctx.fillStyle = '#6B4226'; ctx.strokeStyle = '#3B2212'; ctx.lineWidth = 3; ctx.fillRect(50, by - 35, 390, 35); ctx.strokeRect(50, by - 35, 390, 35);
+    }
+  }
+
+  function drawFg() {
+    const by = canvas.height;
+    if (currentScene === 'trench') {
+      ctx.fillStyle = '#C2B280'; ctx.strokeStyle = '#5C5337'; ctx.lineWidth = 2.5;
