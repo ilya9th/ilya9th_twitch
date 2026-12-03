@@ -2,12 +2,12 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <title>Twitch Stickmen Stage 1</title>
+  <title>Twitch Stickmen Overlay</title>
   <style>
     body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: Arial, sans-serif; }
     canvas { display: block; }
     #status { position: fixed; top: 15px; right: 15px; background: rgba(0,0,0,0.85); color: #00FF88; padding: 8px 14px; border-radius: 6px; font-size: 14px; font-weight: bold; z-index: 100; }
-    #banner { position: fixed; top: 50px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.85); color: #FFD700; border: 2px solid #FFD700; padding: 10px 24px; border-radius: 8px; font-size: 18px; font-weight: bold; text-align: center; display: none; z-index: 100; }
+    #banner { position: fixed; top: 50px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.85); color: #FFD700; border: 2px solid #FFD700; padding: 10px 24px; border-radius: 8px; font-size: 18px; font-weight: bold; text-align: center; display: none; z-index: 100; white-space: pre-line; }
   </style>
 </head>
 <body>
@@ -61,7 +61,6 @@
     if (currentScene === 'bus') return { x: 95 + (index % 6) * 58, y: baseY - 35 };
     return null;
   }
-
   class Stickman {
     constructor(u, c) {
       this.u = u; this.c = c || getUniqueColor(u);
@@ -70,7 +69,10 @@
       this.la = Date.now(); this.sl = false; this.sc = Math.random() < 0.5 ? 50 : canvas.width - 50;
       this.ms = ''; this.mt = 0; this.wc = 0; this.at = 0; this.ca = '';
     }
-    wake() { this.la = Date.now(); if (this.sl) { this.sl = false; if (currentScene === 'free') this.tx = Math.random() * (canvas.width - 200) + 100; } }
+    wake() {
+      this.la = Date.now();
+      if (this.sl) { this.sl = false; if (currentScene === 'free') this.tx = Math.random() * (canvas.width - 200) + 100; }
+    }
     say(t) { this.wake(); this.ms = t; this.mt = Date.now(); }
     act(name, dur = 120) { this.wake(); this.ca = name; this.at = dur; }
     update(idx) {
@@ -172,3 +174,107 @@
     const by = canvas.height;
     if (currentScene === 'trench') {
       ctx.fillStyle = '#C2B280'; ctx.strokeStyle = '#5C5337'; ctx.lineWidth = 2.5;
+      for (let r = 0; r < 2; r++) for (let c = 0; c < 7; c++) { ctx.beginPath(); ctx.roundRect(55 + c * 52 + (r % 2) * 15, by - 22 - r * 16, 50, 18, 6); ctx.fill(); ctx.stroke(); }
+    } else if (currentScene === 'bus') {
+      ctx.save(); ctx.translate(0, busJumpOffset);
+      ctx.fillStyle = 'rgba(255,200,0,0.9)'; ctx.strokeStyle = '#222'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(55, by - 95, 390, 80, 14); ctx.fill(); ctx.stroke();
+      ctx.globalCompositeOperation = 'destination-out';
+      for (let i = 0; i < 6; i++) ctx.fillRect(72 + i * 58, by - 82, 46, 36);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(120, by - 12, 14, 0, 6.28); ctx.arc(380, by - 12, 14, 0, 6.28); ctx.fill();
+      ctx.restore();
+    }
+  }
+  function nth(arr, n) {
+    let i = 0, res;
+    for (const v of arr) { if (i === n) { res = v; break; } i++; }
+    return res;
+  }
+
+  function connect() {
+    const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
+    ws.onopen = () => {
+      ws.send('CAP REQ :twitch.tv/tags');
+      ws.send('PASS SCHMOOPIIE');
+      ws.send('NICK justinfan' + Math.floor(Math.random() * 89999 + 10000));
+      ws.send('JOIN #' + CHANNEL_NAME);
+      statusEl.innerText = 'Подключено: ' + CHANNEL_NAME;
+      setTimeout(() => { statusEl.style.display = 'none'; }, 4000);
+    };
+
+    ws.onmessage = (e) => {
+      e.data.split('\r\n').forEach((l) => {
+        if (!l) return;
+        if (l.startsWith('PING')) { ws.send('PONG :tmi.twitch.tv'); return; }
+        if (l.includes('PRIVMSG')) {
+          let cl = '', dn = '', md = false;
+          if (l.startsWith('@')) {
+            l.slice(1, l.indexOf(' ')).split(';').forEach((t) => {
+              const p = t.split('='), pk = nth(p, 0), pv = nth(p, 1);
+              if (pk === 'color' && pv) cl = pv;
+              if (pk === 'display-name' && pv) dn = pv;
+              if (pk === 'badges' && pv && (pv.includes('broadcaster') || pv.includes('moderator'))) md = true;
+            });
+          }
+          const ex = l.indexOf('!');
+          const fu = ex !== -1 ? l.slice(l.lastIndexOf(':', ex) + 1, ex) : 'Viewer';
+          const u = dn || fu;
+          const msg = l.slice(l.indexOf(':', l.indexOf('PRIVMSG')) + 1);
+          const low = msg.trim().toLowerCase();
+
+          if (!viewers.has(u)) viewers.set(u, new Stickman(u, cl));
+          const m = viewers.get(u);
+
+          if (low.startsWith('!сцена ') && md) {
+            const sc = low.replace('!сцена ', '').trim();
+            if (sc === 'кино' || sc === 'диван') { currentScene = 'cinema'; showBanner('🎬 Сцена: Кинотеатр'); }
+            else if (sc === 'окоп') { currentScene = 'trench'; showBanner('🪖 Сцена: Окоп'); }
+            else if (sc === 'костер' || sc === 'костёр') { currentScene = 'campfire'; showBanner('🔥 Сцена: Привал у костра'); }
+            else if (sc === 'таверна') { currentScene = 'tavern'; showBanner('🍺 Сцена: Таверна'); }
+            else if (sc === 'маршрутка' || sc === 'автобус') { currentScene = 'bus'; showBanner('🚐 Сцена: Маршрутка'); }
+            else if (sc === 'свобода' || sc === 'перерыв') { currentScene = 'free'; showBanner('🎉 Сцена: Свободный режим!'); }
+            return;
+          }
+
+          if (low === '!попкорн' && currentScene === 'cinema') { m.wake(); addParticles(m.x, m.y - 45, '🍿', 6); }
+          else if (low === '!огонь' && currentScene === 'trench') m.act('fire', 40);
+          else if (low === '!пригнуться' && currentScene === 'trench') m.act('duck', 180);
+          else if (low === '!зефир' && currentScene === 'campfire') m.act('marsh', 240);
+          else if (low === '!страх' && currentScene === 'campfire') m.act('fear', 120);
+          else if (low === '!чокнуться' && currentScene === 'tavern') { m.act('cheers', 90); addParticles(m.x + 12, m.y - 48, '✨', 4); }
+          else if (low === '!кочка' && currentScene === 'bus') { m.wake(); if (busJumpOffset >= 0) busJumpVel = -12; }
+          else if (low === '!прыжок' && currentScene === 'free') { m.wake(); if (m.y >= canvas.height - 15) m.vy = Math.random() < 0.1 ? -22 : -10; }
+          else m.say(msg);
+        }
+      });
+    };
+
+    ws.onclose = () => setTimeout(connect, 5000);
+  }
+  connect();
+
+  function animate() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (busJumpOffset < 0 || busJumpVel < 0) {
+      busJumpOffset += busJumpVel;
+      busJumpVel += 0.8;
+      if (busJumpOffset >= 0) { busJumpOffset = 0; busJumpVel = 0; }
+    }
+    drawBg();
+    let idx = 0;
+    viewers.forEach((m) => { m.update(idx); m.draw(); idx++; });
+    drawFg();
+
+    const np = [];
+    particles.forEach((p) => {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.15; p.life--;
+      ctx.font = '18px Arial'; ctx.fillText(p.icon, p.x, p.y);
+      if (p.life > 0) np.push(p);
+    });
+    particles = np;
+    requestAnimationFrame(animate);
+  }
+  animate();
+</script>
+</body>
+</html>
