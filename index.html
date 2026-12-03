@@ -26,7 +26,7 @@
   resize();
 
   const viewers = new Map();
-  let particles = [], bullets = [], currentScene = 'free';
+  let particles = [], bullets = [], bulletHoles = [], currentScene = 'free';
   let busJumpOffset = 0, busJumpVel = 0, bannerTimeout = null, topChatter = '';
 
   function showBanner(text, sec = 5) {
@@ -62,7 +62,7 @@
       return { x: (canvas.width - 230) + side * (75 + tier * 52), y: baseY - 16 - (tier % 2) * 18 };
     }
     if (currentScene === 'tavern') return { x: rightMargin + 45 + (index % 7) * 54, y: baseY - 28 };
-    if (currentScene === 'bus') return { x: rightMargin + 68 + (index % 6) * 58, y: baseY - 46 };
+    if (currentScene === 'bus') return { x: rightMargin + 68 + (index % 6) * 58, y: baseY - 26 };
     return null;
   }
   class Stickman {
@@ -73,7 +73,7 @@
       this.la = Date.now(); this.sl = false; this.sc = Math.random() < 0.5 ? 50 : canvas.width - 50;
       this.ms = ''; this.mt = 0; this.wc = 0; this.at = 0; this.ca = '';
       this.hat = ''; this.weapon = ''; this.isDonator = false; this.msgCount = 0;
-      this.petX = this.x - 25;
+      this.petX = this.x - 25; this.dir = -1;
     }
     wake() {
       this.la = Date.now();
@@ -88,22 +88,34 @@
         const slot = getSceneSlot(idx);
         if (slot) { this.tx = slot.x; this.ty = slot.y; }
         const dx = this.tx - this.x;
-        if (Math.abs(dx) > 3) { this.vx = dx > 0 ? 4 : -4; this.x += this.vx; this.wc += 0.3; }
-        else { this.x = this.tx; this.vx = 0; }
+        if (Math.abs(dx) > 3) { this.vx = dx > 0 ? 4 : -4; this.dir = dx > 0 ? 1 : -1; this.x += this.vx; this.wc += 0.3; }
+        else {
+          this.x = this.tx; this.vx = 0;
+          // В сценах все смотрят влево (-1), а у костра лицом к огню
+          if (currentScene === 'campfire') this.dir = this.x > (canvas.width - 230) ? -1 : 1;
+          else this.dir = -1;
+        }
         this.y += (this.ty - this.y) * 0.2;
       } else {
         this.ty = canvas.height - 15;
-        if (Math.abs(this.x - this.tx) > 4) { this.vx = this.tx > this.x ? 1.5 : -1.5; this.x += this.vx; this.wc += 0.25; }
+        if (Math.abs(this.x - this.tx) > 4) { this.vx = this.tx > this.x ? 1.5 : -1.5; this.dir = this.vx > 0 ? 1 : -1; this.x += this.vx; this.wc += 0.25; }
         else { this.vx = 0; if (!this.sl && Math.random() < 0.008) this.tx = Math.random() * (canvas.width - 140) + 70; }
         this.y += this.vy;
         if (this.y < canvas.height - 15) this.vy += 0.6; else { this.y = canvas.height - 15; this.vy = 0; }
       }
       if (this.at > 0) {
         this.at--;
-        if (this.ca === 'fire' && this.at % 6 === 0) bullets.push({ x: this.x - 16, y: this.y - 16, vx: -18 });
+        if (this.ca === 'fire' && this.at % 5 === 0) {
+          bullets.push({
+            x: this.x - 16, y: this.y - 16,
+            vx: -14 - Math.random() * 8,
+            vy: -2 - Math.random() * 6,
+            targetX: 250 + Math.random() * (canvas.width - 750)
+          });
+        }
         if (this.at === 0) this.ca = '';
       }
-      const targetPetX = this.x + (this.vx >= 0 ? -24 : 24);
+      const targetPetX = this.x + (this.dir >= 0 ? -24 : 24);
       this.petX += (targetPetX - this.petX) * 0.08;
     }
     draw() {
@@ -123,7 +135,7 @@
       else if (this.sl && Math.abs(this.vx) < 0.1) this.drawSleep();
       else this.drawStand();
 
-      const ny = (currentScene === 'trench' || currentScene === 'bus') ? -42 : -72;
+      const ny = (currentScene === 'trench' || currentScene === 'bus') ? -46 : -72;
       ctx.font = 'bold 16px Arial'; ctx.textAlign = 'center'; ctx.fillStyle = this.c; ctx.strokeStyle = 'black'; ctx.lineWidth = 3.5;
       ctx.strokeText(this.u, 0, ny); ctx.fillText(this.u, 0, ny);
       if (this.ms && Date.now() - this.mt < 6000) this.drawMsg(this.ms, ny - 22);
@@ -132,6 +144,7 @@
     drawPet() {
       ctx.save(); const bounce = Math.abs(Math.sin(Date.now() / 150)) * 3;
       ctx.translate(this.petX, canvas.height - 15 - bounce);
+      ctx.scale(this.dir, 1);
       ctx.strokeStyle = '#FFD700'; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(-8, -8); ctx.lineTo(6, -8); ctx.stroke();
       ctx.beginPath(); ctx.arc(8, -12, 4, 0, 6.28); ctx.stroke();
@@ -184,6 +197,7 @@
       }
     }
     drawStand() {
+      ctx.save(); ctx.scale(this.dir, 1);
       const b = Math.abs(this.vx) > 0.1 ? Math.abs(Math.sin(this.wc)) * 3 : 0, s = Math.abs(this.vx) > 0.1 ? Math.sin(this.wc) * 8 : 0;
       if (this.isDonator) { ctx.fillStyle = 'rgba(255, 215, 0, 0.75)'; ctx.beginPath(); ctx.moveTo(0, -35 - b); ctx.lineTo(-14 - s * 0.5, -10); ctx.lineTo(6, -12); ctx.fill(); }
       ctx.beginPath(); ctx.arc(0, -45 - b, 9, 0, 6.28); ctx.stroke();
@@ -191,10 +205,12 @@
       ctx.beginPath(); ctx.moveTo(0, -32 - b); ctx.lineTo(-10 - s * 0.5, -20 - b); ctx.moveTo(0, -32 - b); ctx.lineTo(10 + s * 0.5, -20 - b); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -16 - b); ctx.lineTo(-7 + s, 0); ctx.moveTo(0, -16 - b); ctx.lineTo(7 - s, 0); ctx.stroke();
       this.drawHatAndBadges(-45 - b); this.drawWeapon(10 + s * 0.5, -20 - b);
+      ctx.restore();
     }
     drawSit() {
       if (currentScene === 'campfire') { ctx.fillStyle = '#5C3A21'; ctx.strokeStyle = '#2E1A0D'; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(-14, -4, 28, 12, 4); ctx.fill(); ctx.stroke(); }
       else if (currentScene === 'tavern') { ctx.strokeStyle = '#4A2E1B'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(8, 0); ctx.moveTo(0, 0); ctx.lineTo(0, 22); ctx.stroke(); }
+      ctx.save(); ctx.scale(this.dir, 1);
       ctx.strokeStyle = this.c; ctx.lineWidth = 3.5;
       ctx.beginPath(); ctx.arc(0, -42, 9, 0, 6.28); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -33); ctx.lineTo(0, -14); ctx.lineTo(12, -14); ctx.lineTo(12, 0); ctx.stroke();
@@ -210,14 +226,20 @@
         ctx.strokeStyle = '#8B4513'; ctx.beginPath(); ctx.moveTo(14, -26); ctx.lineTo(32, -32); ctx.stroke();
         ctx.fillStyle = 'white'; ctx.fillRect(30, -36, 7, 7);
       } else { ctx.moveTo(0, -28); ctx.lineTo(10, -20); ctx.stroke(); }
+      ctx.restore();
     }
     drawHead() {
-      ctx.beginPath(); ctx.arc(0, -18, 9, 0, 6.28); ctx.stroke();
-      if (currentScene === 'bus') { ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(0, 5); ctx.stroke(); this.drawHatAndBadges(-18); }
-      else if (currentScene === 'trench') {
-        ctx.fillStyle = '#4B5320'; ctx.beginPath(); ctx.arc(0, -20, 10, 3.14, 0); ctx.fill();
-        if (this.ca === 'fire') { ctx.fillStyle = 'orange'; ctx.beginPath(); ctx.arc(-16, -14, 6 + Math.random() * 4, 0, 6.28); ctx.fill(); }
+      ctx.save(); ctx.scale(this.dir, 1);
+      ctx.beginPath(); ctx.arc(0, -22, 9, 0, 6.28); ctx.stroke();
+      if (currentScene === 'bus') {
+        ctx.beginPath(); ctx.moveTo(0, -13); ctx.lineTo(0, 4); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(-8, -6); ctx.lineTo(8, -6); ctx.stroke();
+        this.drawHatAndBadges(-22);
+      } else if (currentScene === 'trench') {
+        ctx.fillStyle = '#4B5320'; ctx.beginPath(); ctx.arc(0, -24, 10, 3.14, 0); ctx.fill();
+        if (this.ca === 'fire') { ctx.fillStyle = 'orange'; ctx.beginPath(); ctx.arc(16, -18, 6 + Math.random() * 4, 0, 6.28); ctx.fill(); }
       }
+      ctx.restore();
     }
     drawSleep() {
       ctx.beginPath(); ctx.arc(4, -24, 8, 0, 6.28); ctx.stroke();
@@ -265,12 +287,12 @@
       for (let r = 0; r < 2; r++) for (let c = 0; c < 7; c++) { ctx.beginPath(); ctx.roundRect(rm + 30 + c * 52 + (r % 2) * 15, by - 22 - r * 16, 50, 18, 6); ctx.fill(); ctx.stroke(); }
     } else if (currentScene === 'bus') {
       ctx.save(); ctx.translate(0, busJumpOffset);
-      ctx.fillStyle = 'rgba(255,200,0,0.92)'; ctx.strokeStyle = '#222'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(rm + 35, by - 95, 385, 80, 14); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,200,0,0.95)'; ctx.strokeStyle = '#222'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(rm + 35, by - 80, 385, 66, 14); ctx.fill(); ctx.stroke();
       ctx.globalCompositeOperation = 'destination-out';
-      for (let i = 0; i < 6; i++) ctx.fillRect(rm + 46 + i * 58, by - 84, 44, 42);
+      for (let i = 0; i < 6; i++) ctx.fillRect(rm + 46 + i * 58, by - 70, 44, 34);
       ctx.globalCompositeOperation = 'source-over';
       ctx.strokeStyle = '#222'; ctx.lineWidth = 2.5;
-      for (let i = 0; i < 6; i++) ctx.strokeRect(rm + 46 + i * 58, by - 84, 44, 42);
+      for (let i = 0; i < 6; i++) ctx.strokeRect(rm + 46 + i * 58, by - 70, 44, 34);
       ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(rm + 95, by - 12, 14, 0, 6.28); ctx.arc(rm + 360, by - 12, 14, 0, 6.28); ctx.fill();
       ctx.restore();
     }
@@ -316,15 +338,14 @@
           const m = viewers.get(u);
           if (rl) m.rl = rl;
 
-          if (low.startsWith('!сцена ') && md) {
-            const sc = low.replace('!сцена ', '').trim();
-            if (sc === 'кино' || sc === 'диван') { currentScene = 'cinema'; showBanner('🎬 Сцена: Кинотеатр'); }
-            else if (sc === 'окоп') { currentScene = 'trench'; showBanner('🪖 Сцена: Окоп'); }
-            else if (sc === 'костер' || sc === 'костёр') { currentScene = 'campfire'; showBanner('🔥 Сцена: Привал у костра'); }
-            else if (sc === 'таверна') { currentScene = 'tavern'; showBanner('🍺 Сцена: Таверна'); }
-            else if (sc === 'маршрутка' || sc === 'автобус') { currentScene = 'bus'; showBanner('🚐 Сцена: Маршрутка'); }
-            else if (sc === 'свобода' || sc === 'перерыв') { currentScene = 'free'; showBanner('🎉 Сцена: Свободный режим!'); }
-            return;
+          // Короткие команды смены сцен (для стримера и модеров)
+          if (md) {
+            if (low === '!кино' || low === '!диван') { currentScene = 'cinema'; showBanner('🎬 Сцена: Кинотеатр'); return; }
+            if (low === '!окоп') { currentScene = 'trench'; showBanner('🪖 Сцена: Окоп'); return; }
+            if (low === '!костер' || low === '!костёр') { currentScene = 'campfire'; showBanner('🔥 Сцена: Привал у костра'); return; }
+            if (low === '!таверна') { currentScene = 'tavern'; showBanner('🍺 Сцена: Таверна'); return; }
+            if (low === '!маршрутка' || low === '!автобус') { currentScene = 'bus'; showBanner('🚐 Сцена: Маршрутка'); return; }
+            if (low === '!антракт') { currentScene = 'free'; showBanner('🎉 Антракт: Свободный режим!'); return; }
           }
           if (low.startsWith('!донатер ') && md) {
             const targetName = low.replace('!донатер ', '').replace('@', '').trim();
@@ -354,7 +375,7 @@
           else if (low === '!пригнуться' && currentScene === 'trench') m.act('duck', 180);
           else if (low === '!зефир' && currentScene === 'campfire') m.act('marsh', 240);
           else if (low === '!страх' && currentScene === 'campfire') m.act('fear', 120);
-          else if (low === '!чокнуться' && currentScene === 'tavern') { m.act('cheers', 90); addParticles(m.x + 12, m.y - 52, '🍺', 5, 2); }
+          else if (low === '!чокнуться' && currentScene === 'tavern') { m.act('cheers', 90); addParticles(m.x - 12, m.y - 52, '🍺', 5, 2); }
           else if (low === '!кочка' && currentScene === 'bus') { m.wake(); if (busJumpOffset >= 0) busJumpVel = -12; }
           else if (low === '!прыжок' && currentScene === 'free') { m.wake(); if (m.y >= canvas.height - 15) m.vy = Math.random() < 0.1 ? -22 : -10; }
           else {
@@ -380,13 +401,35 @@
     let idx = 0; viewers.forEach((m) => { m.update(idx); m.draw(); idx++; });
     drawFg();
 
+    // Пули летят веером и попадают в стекло экрана
     const nb = [];
     bullets.forEach((b) => {
-      b.x += b.vx;
+      b.x += b.vx; b.y += b.vy;
       ctx.fillStyle = '#FFD700'; ctx.fillRect(b.x, b.y, 12, 3);
-      if (b.x > 0) nb.push(b);
+      if (b.x <= b.targetX) {
+        bulletHoles.push({ x: b.x, y: b.y, life: 90 });
+        addParticles(b.x, b.y, '💥', 1, 0);
+      } else if (b.x > 0 && b.y > 0) {
+        nb.push(b);
+      }
     });
     bullets = nb;
+
+    // Следы попаданий в экран
+    const nh = [];
+    bulletHoles.forEach((h) => {
+      h.life--;
+      ctx.save(); ctx.globalAlpha = h.life / 90;
+      ctx.fillStyle = 'rgba(20, 20, 20, 0.85)'; ctx.beginPath(); ctx.arc(h.x, h.y, 5, 0, 6.28); ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'; ctx.lineWidth = 1.5;
+      for (let i = 0; i < 5; i++) {
+        const ang = i * 1.25;
+        ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(h.x + Math.cos(ang) * 14, h.y + Math.sin(ang) * 14); ctx.stroke();
+      }
+      ctx.restore();
+      if (h.life > 0) nh.push(h);
+    });
+    bulletHoles = nh;
 
     const np = [];
     particles.forEach((p) => {
@@ -401,3 +444,4 @@
 </script>
 </body>
 </html>
+
