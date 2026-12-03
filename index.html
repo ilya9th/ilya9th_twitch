@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>Twitch Stickmen Overlay — Stage 1</title>
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: 'Segoe UI', Arial, sans-serif;
+    }
+    canvas { display: block; }
+    #status {
+      position: fixed;
+      top: 15px;
+      right: 15px;
+      background: rgba(0, 0, 0, 0.85);
+      color: #00FF88;
+      padding: 8px 14px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: bold;
+      z-index: 100;
+    }
+    #banner {
+      position: fixed;
+      top: 50px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.85);
+      color: #FFD700;
+      border: 2px solid #FFD700;
+      padding: 10px 24px;
+      border-radius: 8px;
+      font-size: 18px;
+      font-weight: bold;
+      text-align: center;
+      display: none;
+      z-index: 100;
+    }
+  </style>
+</head>
+<body>
+
+<div id="status">Подключение к Twitch...</div>
+<div id="banner"></div>
+<canvas id="canvas"></canvas>
+
+<script>
+  const CHANNEL_NAME = 'ilya9th';
+  const statusEl = document.getElementById('status');
+  const bannerEl = document.getElementById('banner');
+  const canvas = document.getElementById('canvas');
+  const ctx = canvas.getContext('2d');
+
+  function resize() {
+    canvas.width = window.innerWidth || 1920;
+    canvas.height = window.innerHeight || 1080;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const viewers = new Map();
+  let particles = [];
+  let currentScene = 'free';
+  let busJumpOffset = 0;
+  let busJumpVel = 0;
+  let bannerTimeout = null;
+
+  function showBanner(text, seconds = 5) {
+    bannerEl.innerText = text;
+    bannerEl.style.display = 'block';
+    clearTimeout(bannerTimeout);
+    bannerTimeout = setTimeout(() => {
+      bannerEl.style.display = 'none';
+    }, seconds * 1000);
+  }
+
+  function getUniqueColor(username) {
+    let hash = 0;
+    for (let i = 0; i < username.length; i++) {
+      hash = username.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    return `hsl(${Math.abs(hash % 360)}, 85%, 65%)`;
+  }
+
+  function addParticles(px, py, icon, count = 5) {
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: px,
+        y: py,
+        vx: (Math.random() - 0.5) * 5,
+        vy: -Math.random() * 4 - 2,
+        icon: icon,
+        life: 50
+      });
+    }
+  }
+
+  function getSceneSlot(index) {
+    const baseX = 240;
+    const baseY = canvas.height - 20;
+
+    if (currentScene === 'cinema') {
+      const row = Math.floor(index / 5);
+      const col = index % 5;
+      return { x: 90 + col * 65, y: baseY - 22 - row * 55 };
+    }
+    if (currentScene === 'trench') {
+      const row = Math.floor(index / 6);
+      const col = index % 6;
+      return { x: 80 + col * 55, y: baseY - 10 - row * 25 };
+    }
+    if (currentScene === 'campfire') {
+      const side = index % 2 === 0 ? -1 : 1;
+      const tier = Math.floor(index / 2);
+      return { x: baseX + side * (75 + tier * 50), y: baseY - (tier % 2) * 20 };
+    }
+    if (currentScene === 'tavern') {
+      const col = index % 7;
+      const row = Math.floor(index / 7);
+      return { x: 75 + col * 55, y: baseY - 25 - row * 50 };
+    }
+    if (currentScene === 'bus') {
+      const col = index % 6;
+      return { x: 95 + col * 58, y: baseY - 35 };
+    }
+    return null;
+  }
+
+  class Stickman {
+    constructor(username, color) {
+      this.username = username;
+      this.color = color || getUniqueColor(username);
+      this.x = Math.random() * (canvas.width - 200) + 100;
+      this.y = canvas.height - 15;
+      this.vx = 0;
+      this.vy = 0;
+      this.targetX = this.x;
+      this.targetY = this.y;
+      this.lastActive = Date.now();
+      this.isSleeping = false;
+      this.sleepCorner = Math.random() < 0.5 ? 50 : canvas.width - 50;
+      this.message = '';
+      this.messageTime = 0;
+      this.walkCycle = 0;
+      this.actionTimer = 0;
+      this.currentAction = '';
+    }
+
+    wakeUp() {
+      this.lastActive = Date.now();
+      if (this.isSleeping) {
+        this.isSleeping = false;
+        if (currentScene === 'free') {
+          this.targetX = Math.random() * (canvas.width - 200) + 100;
+        }
+      }
+    }
+
+    say(text) {
+      this.wakeUp();
+      this.message = text;
+      this.messageTime = Date.now();
+    }
+
+    doAction(actName, duration = 120) {
+      this.wakeUp();
+      this.currentAction = actName;
+      this.actionTimer = duration;
+    }
+
+    update(slotIndex) {
+      const now = Date.now();
+
+      if (currentScene === 'free' && !this.isSleeping && now - this.lastActive > 1200000) {
+        this.isSleeping = true;
+        this.targetX = this.sleepCorner;
+      }
+
+      if (currentScene !== 'free') {
+        this.isSleeping = false;
+        const slot = getSceneSlot(slotIndex);
+        if (slot) {
+          this.targetX = slot.x;
+          this.targetY = slot.y;
+        }
+        const dx = this.targetX - this.x;
+        if (Math.abs(dx) > 3) {
+          this.vx = dx > 0 ? 4 : -4;
+          this.x += this.vx;
+          this.walkCycle += 0.3;
+        } else {
+          this.x = this.targetX;
+          this.vx = 0;
+        }
+        this.y += (this.targetY - this.y) * 0.2;
+      } else {
+        this.targetY = canvas.height - 15;
+        if (Math.abs(this.x - this.targetX) > 4) {
+          this.vx = this.targetX > this.x ? 1.5 : -1.5;
+          this.x += this.vx;
+          this.walkCycle += 0.25;
+        } else {
+          this.vx = 0;
+          if (!this.isSleeping && Math.random() < 0.008) {
+            this.targetX = Math.random() * (canvas.width - 140) + 70;
+          }
+        }
+        this.y += this.vy;
+        if (this.y < canvas.height - 15) {
+          this.vy += 0.6;
+        } else {
+          this.y = canvas.height - 15;
+          this.vy = 0;
+        }
+      }
+
+      if (this.actionTimer > 0) {
+        this.actionTimer--;
+        if (this.actionTimer === 0) this.currentAction = '';
+      }
+    }
+
+    draw() {
+      ctx.save();
+      let drawY = this.y;
+      if (currentScene === 'bus') drawY += busJumpOffset;
+      if (currentScene === 'trench' && this.currentAction === 'duck') drawY += 16;
+
+      ctx.translate(this.x, drawY);
+
+      if (this.currentAction === 'fear') {
+        ctx.translate((Math.random() - 0.5) * 5, 0);
+      }
+
+      ctx.strokeStyle = this.color;
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+
+      if (currentScene === 'trench' || currentScene === 'bus') {
+        this.drawUpperBodyOnly();
+      } else if (currentScene !== 'free') {
+        this.drawSitting();
+      } else if (this.isSleeping && Math.abs(this.vx) < 0.1) {
+        this.drawSleeping();
+      } else {
+        this.drawStanding();
+      }
+
+      const nameY = (currentScene === 'trench' || currentScene === 'bus') ? -38 : -68;
+      ctx.font = 'bold 16px Segoe UI, Arial';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = this.color;
+      ctx.strokeStyle = 'black';
+      ctx.lineWidth = 3.5;
+      ctx.strokeText(this.username, 0, nameY);
+      ctx.fillText(this.username, 0, nameY);
+
+      if (this.message && Date.now() - this.messageTime < 6000) {
+        this.drawMessage(this.message, nameY - 22);
+      }
+
+      ctx.restore();
+    }
+
+    drawStanding() {
+      const bob = Math.abs(this.vx) > 0.1 ? Math.abs(Math.sin(this.walkCycle)) * 3 : 0;
+      const swing = Math.abs(this.vx) > 0.1 ? Math.sin(this.walkCycle) * 8 : 0;
+
+      ctx.beginPath(); ctx.arc(0, -45 - bob, 9, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -36 - bob); ctx.lineTo(0, -16 - bob); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -32 - bob); ctx.lineTo(-10 - swing * 0.5, -20 - bob);
+      ctx.moveTo(0, -32 - bob); ctx.lineTo(10 + swing * 0.5, -20 - bob);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -16 - bob); ctx.lineTo(-7 + swing, 0);
+      ctx.moveTo(0, -16 - bob); ctx.lineTo(7 - swing, 0);
+      ctx.stroke();
+    }
+
+    drawSitting() {
+      ctx.beginPath(); ctx.arc(0, -42, 9, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, -33); ctx.lineTo(0, -14);
+      ctx.lineTo(12, -14); ctx.lineTo(12, 0);
+      ctx.stroke();
+
+      ctx.beginPath();
+      if (this.currentAction === 'cheers') {
+        ctx.moveTo(0, -28); ctx.lineTo(14, -40);
+        ctx.stroke();
+        ctx.fillStyle = 'gold';
+        ctx.fillRect(10, -48, 8, 10);
+      } else if (this.currentAction === 'marshmallow') {
+        ctx.moveTo(0, -28); ctx.lineTo(18, -26);
+        ctx.stroke();
+        ctx.strokeStyle = '#8B4513';
+        ctx.beginPath(); ctx.moveTo(14, -26); ctx.lineTo(32, -32); ctx.stroke();
+        ctx.fillStyle = 'white';
+        ctx.fillRect(30, -36, 7, 7);
+      } else {
+        ctx.moveTo(0, -28); ctx.lineTo(10, -20);
+        ctx.stroke();
+      }
+    }
+
+    drawUpperBodyOnly() {
+      ctx.beginPath(); ctx.arc(0, -18, 9, 0, Math.PI * 2); ctx.stroke();
+      if (currentScene === 'trench') {
+        ctx.fillStyle = '#4B5320';
+        ctx.beginPath();
+        ctx.arc(0, -20, 10, Math.PI, 0);
+        ctx.fill();
+        if (this.currentAction === 'fire') {
+          ctx.fillStyle = 'orange';
+          ctx.beginPath();
+          ctx.arc(16, -14, 6 + Math.random() * 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    drawSleeping() {
+      ctx.beginPath(); ctx.arc(4, -24, 8, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(2, -16); ctx.lineTo(-4, 0); ctx.lineTo(12, 0); ctx.stroke();
+      const t = Date.now() / 600;
+      ctx.font = 'bold 14px Arial';
+      ctx.fillStyle = 'lightblue';
+      for (let i = 0; i < 3; i++) {
+        const o = (t + i * 0.33) % 1;
+        ctx.globalAlpha = 1 - o;
+        ctx.fillText('Z', 10 + o * 15, -30 - o * 25);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    drawMessage(text, yOffset) {
+      const display = text.length > 38 ? text.slice(0, 35) + '...' : text;
+      ctx.font = 'bold 17px Segoe UI, Arial';
