@@ -16,6 +16,7 @@
 <canvas id="canvas"></canvas>
 <script>
   const CHANNEL_NAME = 'ilya9th';
+  const PLAY_LEFT = 620; // Жесткая граница справа от вебки
   const statusEl = document.getElementById('status'), bannerEl = document.getElementById('banner');
   const canvas = document.getElementById('canvas'), ctx = canvas.getContext('2d');
 
@@ -29,7 +30,9 @@
   function saveCoins() { try { localStorage.setItem('st_coins', JSON.stringify(savedCoins)); } catch (e) {} }
 
   let particles = [], bullets = [], bulletHoles = [], projectiles = [], meteors = [], coins = [];
+  let snowflakes = [], planes = [];
   let currentScene = 'free', boss = null, ball = null, duel = null, qBlock = null;
+  let scoreLeft = 0, scoreRight = 0, lastBallTouch = '';
   let busJumpOffset = 0, busJumpVel = 0, bannerTimeout = null, topChatter = '';
   let trainEnd = 0, meteorActive = false, champion = '', globalEventCd = 0;
 
@@ -58,9 +61,9 @@
   }
 
   function updateTopChatter() {
-    let maxMsgs = 0, leader = '';
+    let maxMsgs = 14, leader = '';
     viewers.forEach((m) => { if (m.msgCount > maxMsgs) { maxMsgs = m.msgCount; leader = m.u; } });
-    if (maxMsgs >= 3) topChatter = leader;
+    if (leader) topChatter = leader;
   }
 
   function getSceneSlot(index) {
@@ -68,16 +71,77 @@
     if (currentScene === 'cinema') return { x: rm + 60 + (index % 5) * 68, y: by - 22 - Math.floor(index / 5) * 58 };
     if (currentScene === 'trench') return { x: rm + 55 + (index % 6) * 56, y: by - 12 - Math.floor(index / 6) * 24 };
     if (currentScene === 'campfire') {
-      const side = index % 2 === 0 ? -1 : 1, tier = Math.floor(index / 2);
-      return { x: (canvas.width - 230) + side * (75 + tier * 52), y: by - 16 - (tier % 2) * 18 };
+      // Компактная посадка строго в правом углу в 3 яруса (ширина 410 px)
+      const tier = Math.floor(index / 6);
+      const posInTier = index % 6;
+      const side = posInTier % 2 === 0 ? -1 : 1;
+      const step = Math.floor(posInTier / 2);
+      return { x: (canvas.width - 230) + side * (55 + step * 52), y: by - 14 - tier * 42 };
     }
     if (currentScene === 'tavern') return { x: rm + 45 + (index % 7) * 54, y: by - 28 };
     if (currentScene === 'bus') return { x: rm + 68 + (index % 6) * 58, y: by - 26 };
-    return { x: canvas.width / 2, y: canvas.height - 15 };
+    return { x: PLAY_LEFT + 150 + Math.random() * (canvas.width - PLAY_LEFT - 250), y: canvas.height - 15 };
   }
+  class PaperPlane {
+    constructor(man, targetX, targetY) {
+      this.man = man;
+      this.man.isFlying = true;
+      this.fromLeft = Math.random() < 0.5;
+      this.p0 = { x: this.fromLeft ? -60 : canvas.width + 60, y: 120 + Math.random() * 250 };
+      this.p1 = { x: canvas.width * (0.2 + Math.random() * 0.6), y: 40 + Math.random() * 350 };
+      this.p2 = { x: canvas.width * (0.2 + Math.random() * 0.6), y: 200 + Math.random() * 500 };
+      this.p3 = { x: targetX, y: targetY - 25 };
+      this.startTime = Date.now();
+      this.duration = 7000; // Ровно 7 секунд полета
+      this.x = this.p0.x; this.y = this.p0.y;
+      this.angle = 0; this.dropped = false;
+      this.ramming = Math.random() < 0.35; // 35% шанс протаранить толпу после высадки
+      this.ramVx = (targetX > canvas.width / 2 ? -1 : 1) * 14;
+      this.done = false;
+    }
+    update() {
+      if (!this.dropped) {
+        const t = Math.min(1, (Date.now() - this.startTime) / this.duration);
+        const u = 1 - t;
+        const nx = u*u*u*this.p0.x + 3*u*u*t*this.p1.x + 3*u*t*t*this.p2.x + t*t*t*this.p3.x;
+        const ny = u*u*u*this.p0.y + 3*u*u*t*this.p1.y + 3*u*t*t*this.p2.y + t*t*t*this.p3.y;
+        this.angle = Math.atan2(ny - this.y, nx - this.x);
+        this.x = nx; this.y = ny;
+        this.man.x = this.x; this.man.y = this.y + 20;
+
+        if (t >= 1) {
+          this.dropped = true;
+          this.man.isFlying = false;
+          this.man.vy = -4;
+          if (!this.ramming) this.done = true;
+          else { this.y = canvas.height - 32; this.angle = this.ramVx > 0 ? 0 : Math.PI; }
+        }
+      } else if (this.ramming) {
+        this.x += this.ramVx;
+        this.y += Math.sin(this.x / 30) * 2;
+        viewers.forEach((v) => {
+          if (v !== this.man && !v.isFlying && v.dizzyUntil < Date.now() && Math.abs(v.x - this.x) < 28 && Math.abs(v.y - this.y) < 45) {
+            v.dizzyUntil = Date.now() + 6500;
+            v.snowHeight = 0; // Сбивает снежную шапку!
+            addParticles(v.x, v.y - 35, '💫', 5, 2);
+          }
+        });
+        if (this.x < -100 || this.x > canvas.width + 100) this.done = true;
+      }
+    }
+    draw() {
+      ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(this.angle);
+      ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#333333'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(26, 0); ctx.lineTo(-22, -12); ctx.lineTo(-14, 0); ctx.lineTo(-22, 12); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(26, 0); ctx.lineTo(-14, 0); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   class Boss {
     constructor() {
-      this.x = canvas.width / 2; this.y = canvas.height - 140;
+      this.x = PLAY_LEFT + (canvas.width - PLAY_LEFT) / 2; this.y = canvas.height - 140;
       this.tp = Math.floor(Math.random() * 4);
       this.nm = nth(['ДЕМОН', 'ЦИКЛОП', 'РОБОТ', 'ПРИЗРАК'], this.tp);
       this.m = Math.round(Math.max(120, viewers.size * 60) * nth([1, 1.3, 1.5, 0.8], this.tp));
@@ -101,7 +165,7 @@
       if (n - this.la > 15000 && viewers.size > 0) {
         this.la = n;
         const t = nth(viewers.values(), Math.floor(Math.random() * viewers.size));
-        if (t) { t.vx = t.x < this.x ? -16 : 16; t.vy = -12; addParticles(t.x, t.y - 20, '💣', 4, 2); }
+        if (t && !t.isFlying) { t.vx = t.x < this.x ? -16 : 16; t.vy = -12; addParticles(t.x, t.y - 20, '💣', 4, 2); }
       }
       this.a += this.tp === 3 ? 0.02 : 0.04;
       this.y = (canvas.height - 150) + Math.sin(this.a) * (this.tp === 3 ? 25 : 15);
@@ -146,35 +210,33 @@
       ctx.restore();
     }
   }
-
   class Stickman {
     constructor(u, c, role) {
       this.u = u; this.c = c || getUniqueColor(u); this.rl = role || '';
-      this.x = Math.random() * (canvas.width - 200) + 100; this.y = canvas.height - 15;
+      this.x = PLAY_LEFT + 100 + Math.random() * (canvas.width - PLAY_LEFT - 200);
+      this.y = canvas.height - 15;
       this.vx = 0; this.vy = 0; this.tx = this.x; this.ty = this.y;
-      this.la = Date.now(); this.sl = false; this.sc = Math.random() < 0.5 ? 50 : canvas.width - 50;
       this.ms = ''; this.mt = 0; this.wc = 0; this.at = 0; this.ca = '';
       this.hat = ''; this.weapon = ''; this.isDonator = false; this.msgCount = 0;
       this.petX = this.x - 25; this.dir = -1; this.cd = 0;
       this.sj = 0; this.dn = 0; this.sz = 1; this.szt = 0; this.ko = 0; this.actTarget = null;
       this.coins = savedCoins[u] || 0;
+      this.isFlying = false;
+      this.dizzyUntil = 0;
+      this.snowHeight = 0;
+      this.lastSnowTick = Date.now();
     }
-    wake() {
-      this.la = Date.now();
-      if (this.sl) { this.sl = false; if (currentScene === 'free') this.tx = Math.random() * (canvas.width - 200) + 100; }
-    }
-    say(t) { this.wake(); this.ms = t; this.mt = Date.now(); }
-    act(name, dur = 120) { this.wake(); this.ca = name; this.at = dur; }
+    say(t) { this.ms = t; this.mt = Date.now(); }
+    act(name, dur = 120) { this.ca = name; this.at = dur; }
     jmp() {
-      this.wake();
+      if (this.isFlying || this.dizzyUntil > Date.now()) return;
       if (this.y >= canvas.height - 15) {
         if (Math.random() < 0.1) { this.vy = -22; this.sj = 25; }
         else this.vy = -12;
       }
     }
     atk() {
-      this.wake();
-      if (!boss || currentScene !== 'free') return;
+      if (!boss || currentScene !== 'free' || this.isFlying || this.dizzyUntil > Date.now()) return;
       if (this.y >= canvas.height - 15) this.vy = -7;
       const mult = this.isDonator ? 2 : 1;
       projectiles.push({
@@ -185,13 +247,31 @@
     update(idx) {
       const n = Date.now();
       if (this.szt > 0 && n > this.szt) { this.sz = 1; this.szt = 0; }
+
+      // Рост снежной шапки в сцене костра (4 часа до 500px + шанс 1% в секунду упасть)
+      if (currentScene === 'campfire' && !this.isFlying && this.dizzyUntil < n) {
+        if (n - this.lastSnowTick >= 1000) {
+          this.lastSnowTick = n;
+          if (this.snowHeight > 12 && Math.random() < 0.01) {
+            addParticles(this.x, this.y - 50 - this.snowHeight / 2, '❄️', 8, 2);
+            this.snowHeight = 0;
+          } else if (this.snowHeight < 500) {
+            this.snowHeight = Math.min(500, this.snowHeight + (500 / 14400));
+          }
+        }
+      } else {
+        this.lastSnowTick = n;
+      }
+
+      if (this.isFlying) return;
+
       if (this.ko > n) { this.vx *= 0.9; this.x += this.vx; return; }
-      if (currentScene === 'free' && !this.sl && n - this.la > 1200000) { this.sl = true; this.tx = this.sc; }
 
       if (currentScene !== 'free') {
-        this.sl = false; this.sz = 1; this.szt = 0; this.vy = 0;
+        this.sz = 1; this.szt = 0; this.vy = 0;
         const slot = getSceneSlot(idx);
         if (slot) { this.tx = slot.x; this.ty = slot.y; }
+        if (this.dizzyUntil > n) { this.vx = 0; return; }
         const dx = this.tx - this.x;
         if (Math.abs(dx) > 3) { this.vx = dx > 0 ? 4 : -4; this.dir = dx > 0 ? 1 : -1; this.x += this.vx; this.wc += 0.3; }
         else {
@@ -201,41 +281,53 @@
         this.y += (this.ty - this.y) * 0.25;
       } else {
         this.ty = canvas.height - 15;
-        if (this.actTarget) {
-          const tg = viewers.get(this.actTarget.t);
-          if (tg) {
-            this.tx = tg.x + (this.x < tg.x ? -25 : 25);
-            if (Math.abs(this.x - this.tx) < 12) {
-              if (this.actTarget.k === 'k') { tg.vx = tg.x > this.x ? 18 : -18; tg.vy = -12; addParticles(tg.x, tg.y - 30, '💥', 5, 2); }
-              else addParticles((this.x + tg.x) / 2, this.y - 40, '❤️', 6, 2);
-              this.actTarget = null;
-            }
-          } else this.actTarget = null;
-        }
-        if (Math.abs(this.vx) > 2) {
-          this.x += this.vx; this.vx *= 0.92;
-          if (this.x < 30) { this.x = 30; this.vx *= -0.5; }
-          if (this.x > canvas.width - 30) { this.x = canvas.width - 30; this.vx *= -0.5; }
-        } else if (Math.abs(this.x - this.tx) > 4) {
-          const sp = (this.actTarget || trainEnd > n || meteorActive) ? 3.5 : 1.5;
-          this.vx = this.tx > this.x ? sp : -sp; this.dir = this.vx > 0 ? 1 : -1; this.wc += 0.25; this.x += this.vx;
-        } else {
+        if (this.dizzyUntil > n) {
           this.vx = 0;
-          if (!this.sl && !duel && Math.random() < (meteorActive ? 0.08 : 0.008)) this.tx = Math.random() * (canvas.width - 140) + 70;
+        } else {
+          if (this.actTarget) {
+            const tg = viewers.get(this.actTarget.t);
+            if (tg && !tg.isFlying) {
+              this.tx = tg.x + (this.x < tg.x ? -25 : 25);
+              if (Math.abs(this.x - this.tx) < 12) {
+                if (this.actTarget.k === 'k') { tg.vx = tg.x > this.x ? 18 : -18; tg.vy = -12; addParticles(tg.x, tg.y - 30, '💥', 5, 2); }
+                else addParticles((this.x + tg.x) / 2, this.y - 40, '❤️', 6, 2);
+                this.actTarget = null;
+              }
+            } else this.actTarget = null;
+          }
+          if (Math.abs(this.vx) > 2) {
+            this.x += this.vx; this.vx *= 0.92;
+            if (this.x < PLAY_LEFT) { this.x = PLAY_LEFT; this.vx *= -0.5; }
+            if (this.x > canvas.width - 30) { this.x = canvas.width - 30; this.vx *= -0.5; }
+          } else if (Math.abs(this.x - this.tx) > 4) {
+            const sp = (this.actTarget || trainEnd > n || meteorActive) ? 3.5 : 1.5;
+            this.vx = this.tx > this.x ? sp : -sp; this.dir = this.vx > 0 ? 1 : -1; this.wc += 0.25; this.x += this.vx;
+          } else {
+            this.vx = 0;
+            if (!duel && Math.random() < (meteorActive ? 0.08 : 0.008)) {
+              this.tx = PLAY_LEFT + 40 + Math.random() * (canvas.width - PLAY_LEFT - 100);
+            }
+          }
         }
         this.y += this.vy;
         if (this.y < canvas.height - 15) this.vy += 0.6; else { this.y = canvas.height - 15; this.vy = 0; }
       }
-      if (!isFinite(this.x) || !isFinite(this.y)) { this.x = canvas.width / 2; this.y = canvas.height - 15; }
+
+      if (!isFinite(this.x) || !isFinite(this.y)) { this.x = PLAY_LEFT + 200; this.y = canvas.height - 15; }
       if (this.sj > 0) this.sj--;
       if (this.dn > 0) this.dn--;
-      if (currentScene === 'free' && ball && Math.abs(this.x - ball.x) < 25 && Math.abs(this.y - ball.y) < 40) {
-        ball.vx = ball.x > this.x ? 8 : -8; ball.vy = -7;
+
+      // Пинок футбольного мяча (увеличенная прыгучесть)
+      if (currentScene === 'free' && ball && this.dizzyUntil < n && Math.abs(this.x - ball.x) < 26 && Math.abs(this.y - ball.y) < 42) {
+        ball.vx = (ball.x > this.x ? 1 : -1) * (10 + Math.random() * 4);
+        ball.vy = -11 - Math.random() * 4;
+        lastBallTouch = this.u;
       }
+
       if (this.at > 0) {
         this.at--;
         if (this.ca === 'fire' && this.at % 5 === 0) {
-          bullets.push({ x: this.x - 16, y: this.y - 16, vx: -14 - Math.random() * 8, vy: -2 - Math.random() * 6, targetX: 250 + Math.random() * (canvas.width - 750) });
+          bullets.push({ x: this.x - 16, y: this.y - 16, vx: -14 - Math.random() * 8, vy: -2 - Math.random() * 6, targetX: PLAY_LEFT + 80 + Math.random() * (canvas.width - PLAY_LEFT - 550) });
         }
         if (this.at === 0) this.ca = '';
       }
@@ -243,32 +335,82 @@
       this.petX += (targetPetX - this.petX) * 0.08;
     }
     draw() {
-      if (topChatter === this.u && currentScene === 'free' && !this.sl) this.drawPet();
+      const n = Date.now();
+      if (topChatter === this.u && currentScene === 'free' && !this.isFlying && this.dizzyUntil < n) this.drawPet();
       ctx.save();
       let dy = this.y + (currentScene === 'bus' ? busJumpOffset : 0) + (currentScene === 'trench' && this.ca === 'duck' ? 16 : 0);
       ctx.translate(this.x, dy);
-      if (currentScene === 'free') ctx.scale(this.sz, this.sz);
+      if (currentScene === 'free' && !this.isFlying) ctx.scale(this.sz, this.sz);
       if (this.ca === 'fear') ctx.translate((Math.random() - 0.5) * 5, 0);
       if (this.sj > 0) { ctx.strokeStyle = 'gold'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(0, -30, 35 - this.sj, 0, 6.28); ctx.stroke(); }
-      if (topChatter === this.u || this.isDonator) {
-        ctx.save(); ctx.shadowColor = this.isDonator ? 'gold' : 'orangered'; ctx.shadowBlur = 15;
-        ctx.strokeStyle = this.isDonator ? 'rgba(255,215,0,0.4)' : 'rgba(255,69,0,0.4)'; ctx.lineWidth = 8;
+
+      // Золотая аура ТОЛЬКО у донатеров
+      if (this.isDonator) {
+        ctx.save(); ctx.shadowColor = 'gold'; ctx.shadowBlur = 16;
+        ctx.strokeStyle = 'rgba(255,215,0,0.45)'; ctx.lineWidth = 8;
         ctx.beginPath(); ctx.arc(0, -30, 22, 0, 6.28); ctx.stroke(); ctx.restore();
       }
+
       ctx.strokeStyle = this.c; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
-      if (this.ko > Date.now()) {
+      if (this.ko > n) {
         ctx.beginPath(); ctx.arc(-20, -8, 8, 0, 6.28); ctx.moveTo(-12, -8); ctx.lineTo(22, -4);
         ctx.moveTo(0, -7); ctx.lineTo(-5, -16); ctx.moveTo(0, -7); ctx.lineTo(5, -16); ctx.stroke();
-      } else if (currentScene === 'trench' || currentScene === 'bus') this.drawHead();
-      else if (currentScene !== 'free') this.drawSit();
-      else if (this.sl && Math.abs(this.vx) < 0.1) this.drawSleep();
-      else this.drawStand();
+      } else if (this.dizzyUntil > n) {
+        this.drawDizzy();
+      } else if (currentScene === 'trench' || currentScene === 'bus') {
+        this.drawHead();
+      } else if (currentScene !== 'free') {
+        this.drawSit();
+      } else {
+        this.drawStand();
+      }
 
-      const ny = (currentScene === 'trench' || currentScene === 'bus') ? -46 : -72;
+      // Нарастающая снежная шапка у костра
+      if (currentScene === 'campfire' && this.snowHeight > 0.5 && this.dizzyUntil < n && !this.isFlying) {
+        ctx.save();
+        ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#B0E0E6'; ctx.lineWidth = 1.5;
+        const sh = this.snowHeight;
+        ctx.beginPath();
+        ctx.moveTo(-11, -50);
+        ctx.quadraticCurveTo(-13, -50 - sh * 0.6, -7, -50 - sh);
+        ctx.quadraticCurveTo(0, -56 - sh, 7, -50 - sh);
+        ctx.quadraticCurveTo(13, -50 - sh * 0.6, 11, -50);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+
+      // Никнейм (учитываем высоту снежной шапки, чтобы не перекрывался)
+      let ny = (currentScene === 'trench' || currentScene === 'bus') ? -46 : -72;
+      if (this.dizzyUntil > n) ny = -58;
+      if (currentScene === 'campfire' && this.snowHeight > 10) ny -= this.snowHeight;
+      ny = Math.max(-this.y + 45, ny); // Не улетает за верх экрана
+
+      const label = (topChatter === this.u ? '🔥 ' : '') + this.u;
       ctx.font = 'bold 16px Arial'; ctx.textAlign = 'center'; ctx.fillStyle = this.c; ctx.strokeStyle = 'black'; ctx.lineWidth = 3.5;
-      ctx.strokeText(this.u, 0, ny); ctx.fillText(this.u, 0, ny);
-      if (this.ms && Date.now() - this.mt < 6000) this.drawMsg(this.ms, ny - 22);
+      ctx.strokeText(label, 0, ny); ctx.fillText(label, 0, ny);
+      if (this.ms && n - this.mt < 6000) this.drawMsg(this.ms, ny - 22);
       ctx.restore();
+    }
+    drawDizzy() {
+      // Сидит на попе и покачивается со звездочками над головой
+      const sway = Math.sin(Date.now() / 120) * 0.22;
+      ctx.save();
+      ctx.rotate(sway);
+      ctx.beginPath(); ctx.arc(0, -34, 9, 0, 6.28); ctx.stroke(); // Голова
+      ctx.beginPath(); ctx.moveTo(0, -25); ctx.lineTo(-2, -6); ctx.stroke(); // Спина
+      ctx.beginPath(); ctx.moveTo(-2, -6); ctx.lineTo(14, -10); ctx.moveTo(-2, -6); ctx.lineTo(12, -2); ctx.stroke(); // Ноги в стороны
+      ctx.beginPath(); ctx.moveTo(-1, -20); ctx.lineTo(-10, -4); ctx.moveTo(-1, -20); ctx.lineTo(10, -6); ctx.stroke(); // Руки упираются в пол
+      ctx.restore();
+      // Кружащиеся желтые звездочки
+      const t = Date.now() / 300;
+      ctx.fillStyle = 'gold'; ctx.font = 'bold 14px Arial';
+      for (let i = 0; i < 3; i++) {
+        const ang = t + i * 2.09;
+        const sx = Math.cos(ang) * 16;
+        const sy = -48 + Math.sin(ang) * 5;
+        ctx.fillText('★', sx - 5, sy);
+      }
     }
     drawPet() {
       ctx.save(); const bounce = Math.abs(Math.sin(Date.now() / 150)) * 3;
@@ -375,13 +517,6 @@
       }
       ctx.restore();
     }
-    drawSleep() {
-      ctx.beginPath(); ctx.arc(4, -24, 8, 0, 6.28); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(2, -16); ctx.lineTo(-4, 0); ctx.lineTo(12, 0); ctx.stroke();
-      const t = Date.now() / 600; ctx.font = 'bold 14px Arial'; ctx.fillStyle = 'lightblue';
-      for (let i = 0; i < 3; i++) { const o = (t + i * 0.33) % 1; ctx.globalAlpha = 1 - o; ctx.fillText('Z', 10 + o * 15, -30 - o * 25); }
-      ctx.globalAlpha = 1;
-    }
     drawMsg(text, yOff) {
       const dt = text.length > 38 ? text.slice(0, 35) + '...' : text;
       ctx.font = 'bold 17px Arial'; ctx.textAlign = 'center';
@@ -395,6 +530,27 @@
         ctx.strokeText(dt, 0, yOff); ctx.fillText(dt, 0, yOff);
       }
     }
+  }
+
+  function drawGoal(xPos, isLeft) {
+    const by = canvas.height - 15;
+    ctx.save();
+    ctx.strokeStyle = 'white'; ctx.lineWidth = 4;
+    ctx.beginPath();
+    if (isLeft) {
+      ctx.moveTo(xPos, by); ctx.lineTo(xPos, by - 75); ctx.lineTo(xPos + 35, by - 75);
+    } else {
+      ctx.moveTo(xPos, by); ctx.lineTo(xPos, by - 75); ctx.lineTo(xPos - 35, by - 75);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.5;
+    for (let i = 1; i <= 5; i++) {
+      ctx.beginPath();
+      if (isLeft) { ctx.moveTo(xPos, by - i * 13); ctx.lineTo(xPos + 30 - i * 4, by); }
+      else { ctx.moveTo(xPos, by - i * 13); ctx.lineTo(xPos - 30 + i * 4, by); }
+      ctx.stroke();
+    }
+    ctx.restore();
   }
   function drawBg() {
     const rm = canvas.width - 440, by = canvas.height;
@@ -442,10 +598,10 @@
   function startDuel(a, b) {
     if (duel || a === b || currentScene !== 'free') return;
     const m1 = viewers.get(a), m2 = viewers.get(b);
-    if (!m1 || !m2) return;
-    m1.wake(); m2.wake();
-    duel = { a: a, b: b, t: Date.now() + 5000 };
-    m1.tx = canvas.width / 2 - 35; m2.tx = canvas.width / 2 + 35;
+    if (!m1 || !m2 || m1.isFlying || m2.isFlying) return;
+    const midX = PLAY_LEFT + (canvas.width - PLAY_LEFT) / 2;
+    duel = { a: a, b: b, t: Date.now() + 5000, cx: midX };
+    m1.tx = midX - 35; m2.tx = midX + 35;
     showBanner('⚔️ ДУЭЛЬ: ' + a + ' VS ' + b, 5);
   }
 
@@ -455,7 +611,7 @@
     showBanner('☄️ МЕТЕОРИТНЫЙ ДОЖДЬ! Бегите!', 5);
     let count = 0;
     const iv = setInterval(() => {
-      meteors.push({ x: Math.random() * (canvas.width - 100) + 50, y: -30, vy: 7 + Math.random() * 4 });
+      meteors.push({ x: PLAY_LEFT + 40 + Math.random() * (canvas.width - PLAY_LEFT - 80), y: -30, vy: 7 + Math.random() * 4 });
       count++;
       if (count > 35) {
         clearInterval(iv);
@@ -484,11 +640,19 @@
   }
   function spawnCoinOrBlock() {
     if (currentScene !== 'free' || viewers.size === 0) return;
+    const minX = PLAY_LEFT + 80, spanX = canvas.width - minX - 100;
     if (Math.random() < 0.3 && !qBlock) {
-      qBlock = { x: Math.random() * (canvas.width - 300) + 150, y: canvas.height - 135, hit: 0 };
+      qBlock = { x: minX + Math.random() * spanX, y: canvas.height - 135, hit: 0 };
     } else if (coins.length < 5) {
-      coins.push({ x: Math.random() * (canvas.width - 200) + 100, y: canvas.height - 125 - Math.random() * 45 });
+      coins.push({ x: minX + Math.random() * spanX, y: canvas.height - 125 - Math.random() * 45 });
     }
+  }
+
+  function switchScene(newScene, title) {
+    currentScene = newScene;
+    if (newScene !== 'campfire') viewers.forEach((v) => { v.snowHeight = 0; });
+    if (newScene !== 'free') { ball = null; boss = null; }
+    showBanner(title);
   }
 
   function connect() {
@@ -521,63 +685,69 @@
           }
           const ex = l.indexOf('!'), fu = ex !== -1 ? l.slice(l.lastIndexOf(':', ex) + 1, ex) : 'Viewer';
           const u = dn || fu, msg = l.slice(l.indexOf(':', l.indexOf('PRIVMSG')) + 1), low = msg.trim().toLowerCase();
-          if (!viewers.has(u)) viewers.set(u, new Stickman(u, cl, rl));
+
+          if (!viewers.has(u)) {
+            const newMan = new Stickman(u, cl, rl);
+            const targetSlot = getSceneSlot(viewers.size);
+            viewers.set(u, newMan);
+            planes.push(new PaperPlane(newMan, targetSlot.x, targetSlot.y));
+          }
           const m = viewers.get(u);
           if (rl) m.rl = rl;
           const now = Date.now();
 
           if (md) {
-            if (low === '!кино' || low === '!диван') { currentScene = 'cinema'; showBanner('🎬 Сцена: Кинотеатр'); return; }
-            if (low === '!окоп') { currentScene = 'trench'; showBanner('🪖 Сцена: Окоп'); return; }
-            if (low === '!костер' || low === '!костёр') { currentScene = 'campfire'; showBanner('🔥 Сцена: Привал у костра'); return; }
-            if (low === '!таверна') { currentScene = 'tavern'; showBanner('🍺 Сцена: Таверна'); return; }
-            if (low === '!маршрутка' || low === '!автобус') { currentScene = 'bus'; showBanner('🚐 Сцена: Маршрутка'); return; }
-            if (low === '!антракт') { currentScene = 'free'; showBanner('🎉 Антракт: Свободный режим!'); return; }
+            if (low === '!кино' || low === '!диван') { switchScene('cinema', '🎬 Сцена: Кинотеатр'); return; }
+            if (low === '!окоп') { switchScene('trench', '🪖 Сцена: Окоп'); return; }
+            if (low === '!костер' || low === '!костёр') { switchScene('campfire', '🔥 Сцена: Привал у костра'); return; }
+            if (low === '!таверна') { switchScene('tavern', '🍺 Сцена: Таверна'); return; }
+            if (low === '!маршрутка' || low === '!автобус') { switchScene('bus', '🚐 Сцена: Маршрутка'); return; }
+            if (low === '!антракт') { switchScene('free', '🎉 Антракт: Свободный режим!'); return; }
             if (low === '!босс') { if (!boss && currentScene === 'free') boss = new Boss(); return; }
             if (low === '!убратьбосса') { boss = null; return; }
+            if (low === '!убратьмяч') { ball = null; return; }
           }
           if (low.startsWith('!донатер ') && md) {
             const targetName = low.replace('!донатер ', '').replace('@', '').trim();
             viewers.forEach((v, k) => {
               if (k.toLowerCase() === targetName) {
-                v.isDonator = true; v.wake();
-                addParticles(v.x, v.y - 40, '💸', 12, 4);
-                showBanner('👑 Новый донатер: ' + k + '!', 6);
+                v.isDonator = true; addParticles(v.x, v.y - 40, '💸', 12, 4); showBanner('👑 Новый донатер: ' + k + '!', 6);
               }
             });
             return;
           }
+
           if (low === '!баланс') { m.say('💰 Монет: ' + m.coins); return; }
-          if (low.startsWith('!шапка ')) { const h = low.replace('!шапка ', '').trim(); m.wake(); m.hat = (h === 'снять') ? '' : h; return; }
-          if (low.startsWith('!оружие ')) { const w = low.replace('!оружие ', '').trim(); m.wake(); m.weapon = (w === 'снять') ? '' : w; return; }
+          if (low.startsWith('!шапка ')) { const h = low.replace('!шапка ', '').trim(); m.hat = (h === 'снять') ? '' : h; return; }
+          if (low.startsWith('!оружие ')) { const w = low.replace('!оружие ', '').trim(); m.weapon = (w === 'снять') ? '' : w; return; }
           if (low.startsWith('!цвет ')) { const nc = parseColor(low.replace('!цвет ', '').trim()); if (nc) m.c = nc; return; }
 
-          const isActionCmd = ['!попкорн', '!огонь', '!пригнуться', '!зефир', '!страх', '!чокнуться', '!кочка', '!танец', '!гигант', '!карлик'].includes(low)
-            || low.startsWith('!пинок ') || low.startsWith('!обнять ') || low.startsWith('!битва ');
-          if (isActionCmd && !md && now < m.cd) return;
-          if (isActionCmd) m.cd = now + 10000;
+          if (!md && now < m.cd && low.startsWith('!')) return;
 
-          if (low === '!попкорн' && currentScene === 'cinema') { m.wake(); addParticles(m.x, m.y - 45, '🍿', 6, Math.random() < 0.1 ? 8 : 2); }
-          else if (low === '!огонь' && currentScene === 'trench') m.act('fire', 40);
-          else if (low === '!пригнуться' && currentScene === 'trench') m.act('duck', 180);
-          else if (low === '!зефир' && currentScene === 'campfire') m.act('marsh', 240);
-          else if (low === '!страх' && currentScene === 'campfire') m.act('fear', 120);
-          else if (low === '!чокнуться' && currentScene === 'tavern') { m.act('cheers', 90); addParticles(m.x - 12, m.y - 52, '🍺', 5, 2); }
-          else if (low === '!кочка' && currentScene === 'bus') { m.wake(); if (busJumpOffset >= 0) busJumpVel = -12; }
+          if (low === '!попкорн' && currentScene === 'cinema') { m.cd = now + 10000; addParticles(m.x, m.y - 45, '🍿', 6, Math.random() < 0.1 ? 8 : 2); }
+          else if (low === '!огонь' && currentScene === 'trench') { m.cd = now + 10000; m.act('fire', 40); }
+          else if (low === '!пригнуться' && currentScene === 'trench') { m.cd = now + 10000; m.act('duck', 180); }
+          else if (low === '!зефир' && currentScene === 'campfire') { m.cd = now + 10000; m.act('marsh', 240); }
+          else if (low === '!страх' && currentScene === 'campfire') { m.cd = now + 10000; m.act('fear', 120); }
+          else if (low === '!чокнуться' && currentScene === 'tavern') { m.cd = now + 10000; m.act('cheers', 90); addParticles(m.x - 12, m.y - 52, '🍺', 5, 2); }
+          else if (low === '!кочка' && currentScene === 'bus') { m.cd = now + 10000; if (busJumpOffset >= 0) busJumpVel = -12; }
           else if (currentScene === 'free') {
             if (low === '!прыжок' || low === '!jump') m.jmp();
             else if (low === '!атака' || low === '!удар') m.atk();
-            else if (low === '!танец') { m.wake(); m.dn = 300; }
-            else if (low === '!гигант') { m.wake(); m.sz = 2.2; m.szt = now + 60000; }
-            else if (low === '!карлик') { m.wake(); m.sz = 0.5; m.szt = now + 60000; }
-            else if (low.startsWith('!битва ')) { const tg = findUser(low.replace('!битва ', '')); if (tg) startDuel(u, tg); }
-            else if (low.startsWith('!пинок ')) { const tg = findUser(low.replace('!пинок ', '')); if (tg && tg !== u) { m.wake(); m.actTarget = { k: 'k', t: tg }; } }
-            else if (low.startsWith('!обнять ')) { const tg = findUser(low.replace('!обнять ', '')); if (tg && tg !== u) { m.wake(); m.actTarget = { k: 'h', t: tg }; } }
+            else if (low === '!танец') { m.cd = now + 10000; m.dn = 300; }
+            else if (low === '!гигант') { m.cd = now + 10000; m.sz = 2.2; m.szt = now + 60000; }
+            else if (low === '!карлик') { m.cd = now + 10000; m.sz = 0.5; m.szt = now + 60000; }
+            else if (low.startsWith('!битва ')) { const tg = findUser(low.replace('!битва ', '')); if (tg) { m.cd = now + 10000; startDuel(u, tg); } }
+            else if (low.startsWith('!пинок ')) { const tg = findUser(low.replace('!пинок ', '')); if (tg && tg !== u) { m.cd = now + 10000; m.actTarget = { k: 'k', t: tg }; } }
+            else if (low.startsWith('!обнять ')) { const tg = findUser(low.replace('!обнять ', '')); if (tg && tg !== u) { m.cd = now + 10000; m.actTarget = { k: 'h', t: tg }; } }
             else if (low === '!паровозик') { if (!md && now < globalEventCd) return; globalEventCd = now + 180000; trainEnd = now + 15000; }
-            else if (low === '!мяч') ball = { x: canvas.width / 2, y: canvas.height - 100, vx: 4, vy: 0 };
+            else if (low === '!мяч') {
+              if (!ball) { scoreLeft = 0; scoreRight = 0; lastBallTouch = ''; }
+              ball = { x: PLAY_LEFT + (canvas.width - PLAY_LEFT) / 2, y: canvas.height - 140, vx: (Math.random() < 0.5 ? -1 : 1) * 6, vy: -5 };
+            }
             else if (low === '!метеорит') { if (!md && now < globalEventCd) return; globalEventCd = now + 180000; startMeteor(); }
-            else { m.msgCount++; updateTopChatter(); m.say(msg); }
-          } else {
+            else if (!low.startsWith('!')) { m.msgCount++; updateTopChatter(); m.say(msg); }
+          } else if (!low.startsWith('!')) {
             m.msgCount++; updateTopChatter(); m.say(msg);
           }
         }
@@ -591,6 +761,7 @@
   setInterval(() => { if (!boss && currentScene === 'free' && viewers.size > 0) boss = new Boss(); }, 3600000);
   setInterval(() => { if (!meteorActive && currentScene === 'free' && viewers.size > 1) startMeteor(); }, 2400000);
   setInterval(spawnCoinOrBlock, 12000);
+
   function animate() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     const n = Date.now();
@@ -613,13 +784,28 @@
           l.ko = n + 15000; showBanner('🏆 В дуэли победил: ' + w.u, 5);
         }
         duel = null;
-      } else if (Math.random() < 0.2) addParticles(canvas.width / 2, canvas.height - 45, '⚔️', 1, 1);
+      } else if (Math.random() < 0.2) addParticles(duel.cx, canvas.height - 45, '⚔️', 1, 1);
     }
 
     drawBg();
     if (boss) { boss.update(); boss.draw(); }
 
-    // Блок "?" из Марио
+    if (currentScene === 'campfire') {
+      if (snowflakes.length < 45 && Math.random() < 0.4) {
+        snowflakes.push({ x: canvas.width - 430 + Math.random() * 410, y: canvas.height - 230, vy: 0.8 + Math.random() * 1.2, sway: Math.random() * 6 });
+      }
+      const nextSnow = [];
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      snowflakes.forEach((sf) => {
+        sf.y += sf.vy; sf.x += Math.sin(n / 400 + sf.sway) * 0.5;
+        ctx.beginPath(); ctx.arc(sf.x, sf.y, 2.5, 0, 6.28); ctx.fill();
+        if (sf.y < canvas.height - 15) nextSnow.push(sf);
+      });
+      snowflakes = nextSnow;
+    } else {
+      snowflakes = [];
+    }
+
     if (currentScene === 'free' && qBlock) {
       ctx.save();
       const bounceY = qBlock.hit > 0 ? -Math.sin(qBlock.hit * 0.3) * 10 : 0;
@@ -632,7 +818,6 @@
       ctx.restore();
     }
 
-    // Монетки в воздухе и сбор в прыжке
     const nextCoins = [];
     coins.forEach((cn) => {
       if (currentScene !== 'free') return;
@@ -644,7 +829,7 @@
 
       let collected = false;
       viewers.forEach((v) => {
-        if (!collected && v.vy < 0 && Math.hypot(v.x - cn.x, (v.y - 45 * v.sz) - cn.y) < 35) {
+        if (!collected && !v.isFlying && v.vy < 0 && Math.hypot(v.x - cn.x, (v.y - 45 * v.sz) - cn.y) < 35) {
           collected = true; v.coins++; savedCoins[v.u] = v.coins; saveCoins();
           addParticles(cn.x, cn.y, '💰', 4, 2);
         }
@@ -656,8 +841,7 @@
     let idx = 0;
     viewers.forEach((m) => {
       m.update(idx);
-      // Удар головой по блоку "?"
-      if (currentScene === 'free' && qBlock && m.vy < 0 && Math.hypot(m.x - qBlock.x, (m.y - 50 * m.sz) - qBlock.y) < 34) {
+      if (currentScene === 'free' && qBlock && !m.isFlying && m.vy < 0 && Math.hypot(m.x - qBlock.x, (m.y - 50 * m.sz) - qBlock.y) < 34) {
         m.vy = 2; qBlock.hit = 10;
         const r = Math.random();
         if (r < 0.4) { m.coins += 5; savedCoins[m.u] = m.coins; saveCoins(); addParticles(qBlock.x, qBlock.y - 20, '💰', 8, 3); showBanner('💰 ' + m.u + ' выбил 5 монет!', 4); }
@@ -670,11 +854,37 @@
     });
     drawFg();
 
+    const nextPlanes = [];
+    planes.forEach((pl) => {
+      pl.update(); pl.draw();
+      if (!pl.done) nextPlanes.push(pl);
+    });
+    planes = nextPlanes;
     if (currentScene === 'free' && ball) {
-      ball.x += ball.vx; ball.y += ball.vy; ball.vy += 0.4;
-      if (ball.y > canvas.height - 25) { ball.y = canvas.height - 25; ball.vy *= -0.7; ball.vx *= 0.98; }
-      if (ball.x < 20 || ball.x > canvas.width - 20) {
-        showBanner('⚽ ГОЛ!', 3); ball.x = canvas.width / 2; ball.y = canvas.height - 150; ball.vx = (Math.random() - 0.5) * 8;
+      const leftGoalX = PLAY_LEFT + 15, rightGoalX = canvas.width - 25;
+      drawGoal(leftGoalX, true);
+      drawGoal(rightGoalX, false);
+
+      ctx.font = 'bold 16px Arial'; ctx.fillStyle = 'white'; ctx.strokeStyle = 'black'; ctx.lineWidth = 3; ctx.textAlign = 'center';
+      const scoreText = `⚽ ${scoreLeft} : ${scoreRight}`;
+      ctx.strokeText(scoreText, (leftGoalX + rightGoalX) / 2, canvas.height - 95);
+      ctx.fillText(scoreText, (leftGoalX + rightGoalX) / 2, canvas.height - 95);
+
+      ball.x += ball.vx; ball.y += ball.vy; ball.vy += 0.35;
+      if (ball.y > canvas.height - 25) { ball.y = canvas.height - 25; ball.vy *= -0.85; ball.vx *= 0.99; }
+      if (ball.y < 120) { ball.y = 120; ball.vy *= -0.6; }
+
+      if (ball.x <= leftGoalX + 20 && ball.y > canvas.height - 85) {
+        scoreRight++;
+        showBanner('⚽ ГОЛ в левые ворота!' + (lastBallTouch ? ' Забил: ' + lastBallTouch : ''), 3);
+        ball.x = (leftGoalX + rightGoalX) / 2; ball.y = canvas.height - 160; ball.vx = 5; ball.vy = -4;
+      } else if (ball.x >= rightGoalX - 20 && ball.y > canvas.height - 85) {
+        scoreLeft++;
+        showBanner('⚽ ГОЛ в правые ворота!' + (lastBallTouch ? ' Забил: ' + lastBallTouch : ''), 3);
+        ball.x = (leftGoalX + rightGoalX) / 2; ball.y = canvas.height - 160; ball.vx = -5; ball.vy = -4;
+      } else {
+        if (ball.x < PLAY_LEFT) { ball.x = PLAY_LEFT; ball.vx *= -0.8; }
+        if (ball.x > canvas.width - 15) { ball.x = canvas.width - 15; ball.vx *= -0.8; }
       }
       ctx.fillStyle = 'white'; ctx.strokeStyle = 'black'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(ball.x, ball.y, 12, 0, 6.28); ctx.fill(); ctx.stroke();
@@ -683,7 +893,7 @@
     const nm = [];
     meteors.forEach((m) => {
       m.y += m.vy; ctx.fillStyle = 'orangered'; ctx.beginPath(); ctx.arc(m.x, m.y, 14, 0, 6.28); ctx.fill();
-      viewers.forEach((v) => { if (v.ko < n && Math.hypot(v.x - m.x, v.y - 25 - m.y) < 28) { v.ko = n + 12000; addParticles(v.x, v.y - 20, '💥', 3, 1); } });
+      viewers.forEach((v) => { if (!v.isFlying && v.ko < n && Math.hypot(v.x - m.x, v.y - 25 - m.y) < 28) { v.ko = n + 12000; addParticles(v.x, v.y - 20, '💥', 3, 1); } });
       if (m.y < canvas.height - 10) nm.push(m); else addParticles(m.x, canvas.height - 15, '🔥', 2, 1);
     });
     meteors = nm;
