@@ -736,7 +736,7 @@
             else if (low === '!атака' || low === '!удар') m.atk();
             else if (low === '!танец') { m.cd = now + 10000; m.dn = 300; }
             else if (low === '!гигант') { m.cd = now + 10000; m.sz = 2.2; m.szt = now + 60000; }
-            else if (low === '!карлик') { m.cd = now + 10000; m.sz = 0.5; m.szt = now + 60000; }
+            else if (low === '!мини') { m.cd = now + 10000; m.sz = 0.5; m.szt = now + 60000; }
             else if (low.startsWith('!битва ')) { const tg = findUser(low.replace('!битва ', '')); if (tg) { m.cd = now + 10000; startDuel(u, tg); } }
             else if (low.startsWith('!пинок ')) { const tg = findUser(low.replace('!пинок ', '')); if (tg && tg !== u) { m.cd = now + 10000; m.actTarget = { k: 'k', t: tg }; } }
             else if (low.startsWith('!обнять ')) { const tg = findUser(low.replace('!обнять ', '')); if (tg && tg !== u) { m.cd = now + 10000; m.actTarget = { k: 'h', t: tg }; } }
